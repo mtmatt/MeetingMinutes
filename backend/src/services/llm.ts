@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { config } from "../config";
 import { anthropicClient, PROVIDER_INFO, type ApiProvider } from "./summaryApis";
-import type { LocalModelSettings } from "./summarySettings";
+import { assertSafeHost, type LocalModelSettings } from "./summarySettings";
 
 /**
  * Where a summary is written: a model server set up on the admin page, or a
@@ -161,12 +161,20 @@ async function errorText(res: Response): Promise<string> {
 }
 
 async function post(s: ChatTarget, url: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+  if (!s.provider) {
+    try {
+      await assertSafeHost(url, { allowLoopback: true });
+    } catch (e) {
+      throw new LlmError(e instanceof Error ? e.message : String(e));
+    }
+  }
   try {
     return await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream, application/x-ndjson", ...apiKeyHeaders(s) },
       body: JSON.stringify(body),
       signal,
+      redirect: "error",
     });
   } catch (e) {
     if (signal?.aborted) throw new LlmError("Canceled.");
@@ -175,6 +183,13 @@ async function post(s: ChatTarget, url: string, body: unknown, signal?: AbortSig
 }
 
 async function getJson<T>(s: ChatTarget, url: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  if (!s.provider) {
+    try {
+      await assertSafeHost(url, { allowLoopback: true });
+    } catch (e) {
+      throw new LlmError(e instanceof Error ? e.message : String(e));
+    }
+  }
   let res: Response;
   try {
     res = await fetch(url, {
@@ -182,6 +197,7 @@ async function getJson<T>(s: ChatTarget, url: string, init: { method?: string; b
       headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...apiKeyHeaders(s) },
       body: init.body ? JSON.stringify(init.body) : undefined,
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      redirect: "error",
     });
   } catch (e) {
     throw unreachable(s, e);

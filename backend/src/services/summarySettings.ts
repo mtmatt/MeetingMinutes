@@ -1,3 +1,5 @@
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { z } from "zod";
 import { config } from "../config";
 import { parseJson } from "../lib/util";
@@ -125,6 +127,40 @@ export function resetSummarySettings(): SummarySettings {
   return summarySettings();
 }
 
+/** Strip IPv6 brackets and trailing dot, lower-case, and unwrap IPv4-mapped IPv6 (dotted or WHATWG hex form). */
+function normalizeIp(raw: string): string {
+  const host = raw.trim().replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+  const dotted = /^(?:::ffff:|(?:0{1,4}:){5}ffff:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(host);
+  if (dotted && isIP(dotted[1]!) === 4) return dotted[1]!;
+  // WHATWG URL normalizes "[::ffff:127.0.0.1]" to "::ffff:7f00:1".
+  const hex = /^(?:::ffff:|(?:0{1,4}:){5}ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  if (hex) {
+    const hi = Number.parseInt(hex[1]!, 16);
+    const lo = Number.parseInt(hex[2]!, 16);
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+  return host;
+}
+
+/** True for cloud metadata, link-local, and unspecified ("any") IP addresses. */
+export function isForbiddenIp(raw: string): boolean {
+  const host = normalizeIp(raw);
+  return (
+    /^169\.254\./.test(host) ||
+    /^0+(?:\.\d{1,3}){0,3}$/.test(host) ||
+    host === "::" ||
+    /^(?:0{1,4}:){7}0{1,4}$/.test(host) ||
+    /^fe[89ab][0-9a-f]?:/.test(host) ||
+    host === "fd00:ec2::254"
+  );
+}
+
+/** True for IPv4/IPv6 loopback addresses (including IPv4-mapped IPv6). */
+export function isLoopbackIp(raw: string): boolean {
+  const host = normalizeIp(raw);
+  return host === "::1" || /^(?:0{1,4}:){7}0{0,3}1$/.test(host) || /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
 /**
  * Addresses no setting may point at: the cloud metadata service (169.254.169.254
  * and its names) and the rest of the link-local range, and "any address" (0.0.0.0).
@@ -132,15 +168,11 @@ export function resetSummarySettings(): SummarySettings {
  */
 export function isForbiddenHost(url: string): boolean {
   try {
-    const host = new URL(url).hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+    const host = normalizeIp(new URL(url).hostname);
     return (
-      /^169\.254\./.test(host) ||
-      /^0+(\.0+){0,3}$/.test(host) ||
-      host === "::" ||
-      /^fe[89ab][0-9a-f]?:/.test(host) ||
-      /^::ffff:(169\.254\.|a9fe:)/.test(host) ||
-      host === "fd00:ec2::254" ||
+      isForbiddenIp(host) ||
       host === "metadata" ||
+      host === "instance-data" ||
       host === "metadata.google.internal" ||
       host.endsWith(".metadata.google.internal")
     );
@@ -152,10 +184,36 @@ export function isForbiddenHost(url: string): boolean {
 /** True when the address is this machine, so transcripts sent to it stay on the server. */
 export function isLoopbackUrl(url: string): boolean {
   try {
-    const host = new URL(url).hostname.replace(/^\[|\]$/g, "").toLowerCase();
-    return host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
+    const host = normalizeIp(new URL(url).hostname);
+    return host === "localhost" || host.endsWith(".localhost") || isLoopbackIp(host);
   } catch {
     return false;
+  }
+}
+
+/**
+ * Verify a URL and the IP addresses its hostname resolves to before making an
+ * outbound request, blocking DNS names that point to cloud metadata, link-local,
+ * or (when disallowed) loopback addresses.
+ */
+export async function assertSafeHost(
+  url: string,
+  opts: { allowLoopback?: boolean; resolve?: (host: string) => Promise<string[]> } = {},
+): Promise<void> {
+  if (isForbiddenHost(url)) throw new Error("Refused: forbidden target address.");
+  if (!opts.allowLoopback && isLoopbackUrl(url)) throw new Error("Refused: target address points to this machine.");
+  const host = normalizeIp(new URL(url).hostname);
+  if (isIP(host)) return;
+  let addrs: string[];
+  try {
+    addrs = opts.resolve ? await opts.resolve(host) : (await lookup(host, { all: true })).map((a) => a.address);
+  } catch {
+    // Let the caller's fetch report an unreachable/unresolvable host normally.
+    return;
+  }
+  for (const addr of addrs) {
+    if (isForbiddenIp(addr)) throw new Error("Refused: host resolves to a forbidden network address.");
+    if (!opts.allowLoopback && isLoopbackIp(addr)) throw new Error("Refused: host resolves to this machine.");
   }
 }
 

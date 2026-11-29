@@ -5,9 +5,10 @@ import { validateEmail } from "../src/auth/accounts";
 import { config } from "../src/config";
 import { db, now } from "../src/db";
 import { redirectLocation } from "../src/redirect";
+import { localModelStatus } from "../src/services/llm";
 import { html } from "../src/services/mail";
 import { ABANDONED_UPLOAD_MS, MAX_PENDING_UPLOADS, purgeAbandonedUploads } from "../src/services/meetings";
-import { baseUrl, isForbiddenHost } from "../src/services/summarySettings";
+import { assertSafeHost, baseUrl, isForbiddenHost } from "../src/services/summarySettings";
 import { wakeUrlSchema } from "../src/services/workerWake";
 import { adminClient, app, memberClient } from "./helpers";
 
@@ -199,4 +200,108 @@ describe("unfinished uploads", () => {
     expect(await purgeAbandonedUploads()).toBeGreaterThanOrEqual(MAX_PENDING_UPLOADS);
     expect((await create()).status).toBe(201);
   });
+
+  test("concurrent chunk writes for the same meeting are serialized (second gets 409)", async () => {
+    const member = await memberClient("upload-race");
+    const created = (await (await member.post("/api/meetings", { title: "Race", file: { name: "a.m4a", size: 4096 } })).json()) as any;
+    const id = created.meeting.id as string;
+    // A slow stream holds the first write open long enough for the second to collide.
+    const slowBody = new ReadableStream({
+      async start(ctrl) {
+        ctrl.enqueue(new Uint8Array(1024).fill(1));
+        await Bun.sleep(40);
+        ctrl.enqueue(new Uint8Array(1024).fill(1));
+        ctrl.close();
+      },
+    });
+    const first = member.req("PUT", `/api/meetings/${id}/upload?offset=0`, { body: slowBody, headers: { "content-type": "application/octet-stream" } });
+    await Bun.sleep(10);
+    const second = await member.req("PUT", `/api/meetings/${id}/upload?offset=0`, {
+      body: new Uint8Array(2048).fill(2),
+      headers: { "content-type": "application/octet-stream" },
+    });
+    expect((await first).status).toBe(200);
+    expect(second.status).toBe(409);
+    expect(((await second.json()) as any).code).toBe("upload_busy");
+  });
+
+  test("chunked slide uploads stop reading as soon as they pass the 1.5 MB limit", async () => {
+    const member = await memberClient("chunked-slide");
+    const created = (await (await member.post("/api/meetings", { title: "Slides", file: { name: "a.mp4", size: 1024 } })).json()) as any;
+    let pulled = 0;
+    const stream = new ReadableStream({
+      pull(ctrl) {
+        if (pulled >= 20) return ctrl.close();
+        pulled++;
+        ctrl.enqueue(new Uint8Array(256 * 1024));
+      },
+    });
+    const res = await member.req("POST", `/api/meetings/${created.meeting.id}/slides?at=1&key=chunk-slide-0001`, {
+      body: stream,
+      headers: { "content-type": "image/jpeg" },
+    });
+    expect(res.status).toBe(413);
+    // 1.5 MB is 6 chunks of 256 KB; the 7th trips the limit and cancels the stream.
+    expect(pulled).toBeLessThanOrEqual(8);
+  });
 });
+
+describe("SSRF and redirect hardening", () => {
+  test("IPv4-mapped IPv6 loopback and unspecified addresses are rejected", () => {
+    expect(isForbiddenHost("http://[::ffff:0.0.0.0]/")).toBe(true);
+    expect(isForbiddenHost("http://[::ffff:169.254.169.254]/")).toBe(true);
+    for (const bad of ["https://[::ffff:127.0.0.1]/wake", "https://[::ffff:7f00:1]/wake", "https://[::1]/wake"]) {
+      expect(wakeUrlSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  test("DNS names resolving to metadata or disallowed loopback addresses are refused", async () => {
+    await expect(assertSafeHost("https://rebind.example/v1", { allowLoopback: true, resolve: async () => ["169.254.169.254"] })).rejects.toThrow(/forbidden/);
+    await expect(assertSafeHost("https://rebind.example/v1", { allowLoopback: true, resolve: async () => ["fe80::1"] })).rejects.toThrow(/forbidden/);
+    await expect(assertSafeHost("https://rebind.example/wake", { allowLoopback: false, resolve: async () => ["::ffff:127.0.0.1"] })).rejects.toThrow(/this machine/);
+    await expect(assertSafeHost("https://ok.example/wake", { allowLoopback: false, resolve: async () => ["93.184.216.34"] })).resolves.toBeUndefined();
+  });
+
+  test("the summary model client does not follow HTTP redirects", async () => {
+    let secretHits = 0;
+    const secret = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => (secretHits++, Response.json({ version: "0.1" })) });
+    const redir = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(null, { status: 302, headers: { Location: `http://127.0.0.1:${secret.port}/api/version` } }),
+    });
+    try {
+      const st = await localModelStatus({
+        api: "ollama",
+        baseUrl: `http://127.0.0.1:${redir.port}`,
+        model: "qwen3:14b",
+        contextTokens: 32768,
+        think: false,
+        keepAliveSec: 0,
+      });
+      expect(st.reachable).toBe(false);
+      expect(secretHits).toBe(0);
+    } finally {
+      secret.stop(true);
+      redir.stop(true);
+    }
+  });
+});
+
+describe("invite lookup rate limit", () => {
+  test("GET /api/auth/invites/:token is rate limited on invalid tokens", async () => {
+    // A dedicated loopback peer is exempt from securityWatch auto-blocking, isolating tokenLimiter.
+    const peer = from("127.0.0.77");
+    let saw429 = false;
+    for (let i = 0; i < 35; i++) {
+      const res = await app.fetch(new Request(`http://mm.test/api/auth/invites/nope-${i}`, { headers: { host: "mm.test" } }), peer);
+      if (res.status === 429) {
+        saw429 = true;
+        break;
+      }
+      expect(res.status).toBe(404);
+    }
+    expect(saw429).toBe(true);
+  });
+});
+

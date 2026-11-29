@@ -35,7 +35,7 @@ import { enqueueVoiceprint, recognitionEnabled, speakerNamed, speakerVoiceAction
 import { cancelSummary, enqueueSummary, renderTranscript, summaryInputTokens, summaryPublic } from "../services/summarizer";
 import { getTemplateFor } from "../services/templates";
 import type { AppEnv, MeetingRow, SegmentRow, SpeakerRow, SummaryRow, TranscribeOptions } from "../types";
-import { JSON_LIMIT_BYTES, TEXT_JSON_LIMIT_BYTES, body } from "./validate";
+import { JSON_LIMIT_BYTES, TEXT_JSON_LIMIT_BYTES, body, readBytes } from "./validate";
 import { serveFile } from "../lib/serveFile";
 import { SLIDE_LIMITS, SlideError, addSlide, deleteSlide, getSlide, slidePath, slidePublic } from "../services/slides";
 
@@ -198,42 +198,56 @@ meetingRoutes.post("/", async (c) => {
  * offset so the client can resume. Chunks keep each request well under
  * typical reverse-proxy body limits.
  */
+/** Serialize chunk writes per meeting so two concurrent PUTs cannot interleave on disk. */
+const uploadingMeetings = new Set<string>();
+
 meetingRoutes.put("/:id/upload", async (c) => {
   const m = owned(c, c.req.param("id"));
   if (m.status !== "uploading") httpError(409, "This meeting is not accepting uploads.", "not_uploading");
-  const offset = Number(c.req.query("offset"));
-  if (!Number.isSafeInteger(offset) || offset !== m.media_received) {
-    return c.json({ error: "Offset mismatch.", code: "offset_mismatch", received: m.media_received }, 409);
+  if (uploadingMeetings.has(m.id)) {
+    return c.json({ error: "Another chunk is already being written.", code: "upload_busy", received: m.media_received }, 409);
   }
-  // Chunks are bounded (UPLOAD_CHUNK_MB, enforced by Bun's maxRequestBodySize),
-  // so buffering one chunk in memory is cheap and avoids streaming quirks.
-  const chunk = new Uint8Array(await c.req.arrayBuffer());
-  if (chunk.byteLength === 0) httpError(400, "Empty chunk.", "bad_request");
-  if (chunk.byteLength > config.uploadChunkBytes + 1024 || offset + chunk.byteLength > m.media_size) {
-    // A transfer problem, not an oversized file: the client can resume from `received`.
-    return c.json({ error: "Chunk does not match the declared file size.", code: "bad_chunk", received: m.media_received }, 400);
-  }
-  const fh = await open(originalPath(m), offset === 0 ? "w" : "r+");
+  uploadingMeetings.add(m.id);
   try {
-    await fh.write(chunk, 0, chunk.byteLength, offset);
-    await fh.truncate(offset + chunk.byteLength);
+    const offset = Number(c.req.query("offset"));
+    if (!Number.isSafeInteger(offset) || offset !== m.media_received) {
+      return c.json({ error: "Offset mismatch.", code: "offset_mismatch", received: m.media_received }, 409);
+    }
+    // Chunks are bounded (UPLOAD_CHUNK_MB, enforced by Bun's maxRequestBodySize),
+    // so buffering one chunk in memory is cheap and avoids streaming quirks.
+    const chunk = await readBytes(c, config.uploadChunkBytes + 1024);
+    if (chunk.byteLength === 0) httpError(400, "Empty chunk.", "bad_request");
+    if (offset + chunk.byteLength > m.media_size) {
+      // A transfer problem, not an oversized file: the client can resume from `received`.
+      return c.json({ error: "Chunk does not match the declared file size.", code: "bad_chunk", received: m.media_received }, 400);
+    }
+    const fh = await open(originalPath(m), offset === 0 ? "w" : "r+");
+    try {
+      await fh.write(chunk, 0, chunk.byteLength, offset);
+      await fh.truncate(offset + chunk.byteLength);
+    } finally {
+      await fh.close();
+    }
+    const written = chunk.byteLength;
+    const received = offset + written;
+    db.query("UPDATE meetings SET media_received = $r, progress = $p, updated_at = $t WHERE id = $id").run({
+      id: m.id,
+      r: received,
+      p: received / m.media_size,
+      t: now(),
+    });
+    return c.json({ received });
   } finally {
-    await fh.close();
+    uploadingMeetings.delete(m.id);
   }
-  const written = chunk.byteLength;
-  const received = offset + written;
-  db.query("UPDATE meetings SET media_received = $r, progress = $p, updated_at = $t WHERE id = $id").run({
-    id: m.id,
-    r: received,
-    p: received / m.media_size,
-    t: now(),
-  });
-  return c.json({ received });
 });
 
 meetingRoutes.post("/:id/upload/complete", (c) => {
   const m = owned(c, c.req.param("id"));
   if (m.status !== "uploading") httpError(409, "Upload already completed.", "not_uploading");
+  if (uploadingMeetings.has(m.id)) {
+    return c.json({ error: "An upload chunk is still being written.", code: "upload_busy", received: m.media_received }, 409);
+  }
   const path = originalPath(m);
   const size = existsSync(path) ? statSync(path).size : 0;
   if (size !== m.media_size || m.media_received !== m.media_size) {
@@ -258,9 +272,7 @@ meetingRoutes.post("/:id/slides", async (c) => {
   const key = c.req.query("key") ?? "";
   if (!Number.isFinite(at) || at < 0 || at > 7 * 24 * 3600) httpError(422, "Give the time the picture appeared at.", "invalid_input");
   if (!/^[\w-]{8,64}$/.test(key)) httpError(422, "Give the picture's id.", "invalid_input");
-  const declared = Number(c.req.header("content-length") ?? 0);
-  if (declared > SLIDE_LIMITS.maxBytes) httpError(413, "The picture is too large.", "too_large");
-  const data = new Uint8Array(await c.req.arrayBuffer());
+  const data = await readBytes(c, SLIDE_LIMITS.maxBytes);
   try {
     const slide = await addSlide(m.id, key, at, data);
     return c.json({ slide: slidePublic(slide) }, 201);

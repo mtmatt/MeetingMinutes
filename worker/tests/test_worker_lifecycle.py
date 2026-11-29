@@ -335,7 +335,7 @@ def test_api_job_skips_the_local_asr_model(two_speaker_wav, tmp_path, monkeypatc
     assert {r["fields"]["model"] for r in stt.requests} == {"qwen/qwen3-asr-1.7b"}
     assert all(r["auth"] == "Bearer sk-or-test" and r["fields"]["prompt"] == "Minutes" for r in stt.requests)
     fail = next(b for p, b in backend.events if p == "/jobs/a2/fail")
-    assert fail["retryable"] is False and "ASR_API_KEY or OPENAI_API_KEY" in fail["error"]
+    assert fail["retryable"] is False and "ASR_API_KEY" in fail["error"]
 
 
 def test_api_transcription_needs_less_free_gpu_memory():

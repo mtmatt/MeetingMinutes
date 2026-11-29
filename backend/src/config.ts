@@ -371,6 +371,8 @@ export const config = {
      * maximum: each person may choose a shorter period in Settings.
      */
     retentionDays: retentionDays(str("MEDIA_RETENTION_DAYS", "0")),
+    /** Longest recording accepted (MAX_AUDIO_HOURS); bounds server-side transfer encoding as well as worker decoding. */
+    maxAudioHours: num("MAX_AUDIO_HOURS", 8, 0.1, 168),
   },
   asr: {
     engine: oneOf("ASR_ENGINE", ["local", "api"] as const, "local"),

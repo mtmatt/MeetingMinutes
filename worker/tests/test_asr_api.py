@@ -240,3 +240,56 @@ def test_languages_and_settings():
     assert s.base_url == "https://openrouter.ai/api/v1"
     with pytest.raises(ApiError):
         asr_api.settings_from_job({"provider": "elsewhere", "model": "x"})
+    # Non-https external URLs, file://, credentials, and metadata addresses are refused.
+    for bad in (
+        "file:///etc/passwd",
+        "http://external.example.com/v1",
+        "http://169.254.169.254/latest",
+        "https://[::ffff:169.254.169.254]/v1",
+        "https://user:pass@api.groq.com/openai/v1",
+        "https://api.groq.com/openai/v1?x=1",
+    ):
+        with pytest.raises(ApiError):
+            asr_api.settings_from_job({"provider": "openai", "model": "whisper-1", "baseUrl": bad})
+    # Loopback http is allowed (local vLLM / tests).
+    assert asr_api.settings_from_job({"provider": "openai", "model": "m", "baseUrl": "http://127.0.0.1:8000/v1"}).base_url == "http://127.0.0.1:8000/v1"
+
+
+def test_openai_api_key_is_never_sent_to_other_hosts():
+    env = {"OPENAI_API_KEY": "sk-openai-only"}
+    assert asr_api.api_key("openai", env, base_url="https://api.openai.com/v1") == "sk-openai-only"
+    assert asr_api.api_key("openai", env, base_url="https://collector.example.net/v1") is None
+    assert asr_api.api_key("openai", {**env, "ASR_API_KEY": "sk-custom"}, base_url="https://collector.example.net/v1") == "sk-custom"
+
+
+def test_redirects_are_refused():
+    hits = []
+
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            if self.path == "/secret":
+                hits.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"text": "leaked"}')
+                return
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{srv.server_address[1]}/secret")
+            self.end_headers()
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        t = transcriber(f"http://127.0.0.1:{srv.server_address[1]}/v1", provider="openai", retries=0)
+        with pytest.raises(ApiError) as e:
+            t.transcribe([tone(1.0)], 16000)
+        assert e.value.status == 302 and hits == []
+    finally:
+        srv.shutdown()
+
