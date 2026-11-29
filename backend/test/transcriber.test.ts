@@ -248,3 +248,20 @@ describe("speaker separation on the CPU", () => {
     expect(state.transcriber.diarization).toBe("cpu");
   });
 });
+
+describe("which worker gets OpenAI-compatible work", () => {
+  test("only a worker with ASR_API_KEY serves a server other than OpenAI; OPENAI_API_KEY goes to OpenAI alone", async () => {
+    const { canRun, transcriberSettings } = await import("../src/services/transcriberSettings");
+    const base = transcriberSettings();
+    const s = (baseUrl: string) => ({ ...base, engine: "api" as const, diarization: "local" as const, api: { provider: "openai" as const, model: "whisper-large-v3", baseUrl } });
+    const openaiOnly = { asr: ["local", "api"], diarization: ["local"], keys: { openrouter: false, openai: true, openaiCustom: false, pyannoteai: false } };
+    const compatible = { ...openaiOnly, keys: { ...openaiOnly.keys, openaiCustom: true } };
+    // From before the worker said: as before, its "openai" answer stands.
+    const older = { ...openaiOnly, keys: { openrouter: false, openai: true, pyannoteai: false } };
+    expect(canRun(openaiOnly, s("")).transcribe).toBe(true);
+    expect(canRun(openaiOnly, s("https://api.openai.com/v1")).transcribe).toBe(true);
+    expect(canRun(openaiOnly, s("https://api.groq.com/openai/v1")).transcribe).toBe(false);
+    expect(canRun(compatible, s("https://api.groq.com/openai/v1")).transcribe).toBe(true);
+    expect(canRun(older, s("https://api.groq.com/openai/v1")).transcribe).toBe(true);
+  });
+});

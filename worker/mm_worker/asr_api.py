@@ -128,8 +128,15 @@ def api_key(provider: str, environ: Optional[dict] = None, base_url: Optional[st
 
 
 def keys_present(environ: Optional[dict] = None) -> Dict[str, bool]:
-    """Which providers this worker has a key for (reported to the admin page; never the key)."""
-    return {p: api_key(p, environ) is not None for p in PROVIDERS}
+    """Which providers this worker has a key for (reported to the admin page; never the key).
+
+    "openaiCustom": a key for an OpenAI-compatible server other than api.openai.com,
+    which OPENAI_API_KEY is never sent to (ASR_API_KEY only), so the server does not
+    hand such work to a worker that only has OPENAI_API_KEY.
+    """
+    present = {p: api_key(p, environ) is not None for p in PROVIDERS}
+    present["openaiCustom"] = api_key("openai", environ, base_url="https://compatible.invalid/v1") is not None
+    return present
 
 
 def language_code(language: Optional[str]) -> Optional[str]:

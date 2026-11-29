@@ -7,7 +7,7 @@ import { db, now } from "../src/db";
 import { redirectLocation } from "../src/redirect";
 import { localModelStatus } from "../src/services/llm";
 import { html } from "../src/services/mail";
-import { ABANDONED_UPLOAD_MS, MAX_PENDING_UPLOADS, purgeAbandonedUploads } from "../src/services/meetings";
+import { ABANDONED_UPLOAD_MS, MAX_PENDING_UPLOADS, getMeeting, originalPath, purgeAbandonedUploads } from "../src/services/meetings";
 import { assertSafeHost, baseUrl, isForbiddenHost } from "../src/services/summarySettings";
 import { wakeUrlSchema } from "../src/services/workerWake";
 import { adminClient, app, memberClient } from "./helpers";
@@ -201,11 +201,11 @@ describe("unfinished uploads", () => {
     expect((await create()).status).toBe(201);
   });
 
-  test("concurrent chunk writes for the same meeting are serialized (second gets 409)", async () => {
+  test("concurrent chunk writes for the same meeting are serialized: one is written whole, the other told where to resume", async () => {
     const member = await memberClient("upload-race");
     const created = (await (await member.post("/api/meetings", { title: "Race", file: { name: "a.m4a", size: 4096 } })).json()) as any;
     const id = created.meeting.id as string;
-    // A slow stream holds the first write open long enough for the second to collide.
+    // A slow stream: the second request, sent meanwhile, is received (and written) first.
     const slowBody = new ReadableStream({
       async start(ctrl) {
         ctrl.enqueue(new Uint8Array(1024).fill(1));
@@ -220,9 +220,45 @@ describe("unfinished uploads", () => {
       body: new Uint8Array(2048).fill(2),
       headers: { "content-type": "application/octet-stream" },
     });
-    expect((await first).status).toBe(200);
-    expect(second.status).toBe(409);
-    expect(((await second.json()) as any).code).toBe("upload_busy");
+    const late = await first;
+    // Not refused for being busy (the browser would resend at once, again and again):
+    // the later one gets the usual mismatch, with where the upload now stands.
+    const results = [late.status, second.status].sort();
+    expect(results).toEqual([200, 409]);
+    const loser = late.status === 409 ? late : second;
+    expect(await loser.json()).toMatchObject({ code: "offset_mismatch", received: 2048 });
+    // Written whole by one request, never interleaved.
+    const bytes = new Uint8Array(await Bun.file(originalPath(getMeeting(id)!)).arrayBuffer());
+    expect(bytes.length).toBe(2048);
+    expect(new Set(bytes).size).toBe(1);
+  });
+
+  test("finishing an upload waits for a chunk being written, instead of failing it", async () => {
+    const member = await memberClient("upload-finish-race");
+    const created = (await (await member.post("/api/meetings", { title: "Finish", file: { name: "a.m4a", size: 2048 } })).json()) as any;
+    const id = created.meeting.id as string;
+    const put = member.req("PUT", `/api/meetings/${id}/upload?offset=0`, {
+      body: new Uint8Array(2048).fill(3),
+      headers: { "content-type": "application/octet-stream" },
+    });
+    const done = member.post(`/api/meetings/${id}/upload/complete`);
+    expect((await put).status).toBe(200);
+    // Either it ran after the write (200), or before the chunk arrived (incomplete, which the browser retries).
+    const res = await done;
+    if (res.status !== 200) expect(await res.json()).toMatchObject({ code: "incomplete" });
+    expect([200, 409]).toContain(res.status);
+  });
+
+  test("a chunk longer than a chunk can be is a transfer problem to resume from, not a file too large", async () => {
+    const member = await memberClient("upload-long-chunk");
+    const size = config.uploadChunkBytes * 3;
+    const created = (await (await member.post("/api/meetings", { title: "Long", file: { name: "a.m4a", size } })).json()) as any;
+    const res = await member.req("PUT", `/api/meetings/${created.meeting.id}/upload?offset=0`, {
+      body: new Uint8Array(config.uploadChunkBytes + 64 * 1024),
+      headers: { "content-type": "application/octet-stream" },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "bad_chunk", received: 0 });
   });
 
   test("chunked slide uploads stop reading as soon as they pass the 1.5 MB limit", async () => {

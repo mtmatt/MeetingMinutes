@@ -218,7 +218,7 @@ def test_missing_key_names_the_variables(monkeypatch):
         t.load()
     assert not e.value.retryable and "OPENROUTER_API_KEY or ASR_API_KEY" in str(e.value)
     monkeypatch.setenv("ASR_API_KEY", "k2")
-    assert asr_api.api_key("openrouter") == "k2" and asr_api.keys_present() == {"openrouter": True, "openai": True}
+    assert asr_api.api_key("openrouter") == "k2" and asr_api.keys_present() == {"openrouter": True, "openai": True, "openaiCustom": True}
     monkeypatch.setenv("OPENROUTER_API_KEY", "k1")
     assert asr_api.api_key("openrouter") == "k1"
 
@@ -293,3 +293,14 @@ def test_redirects_are_refused():
     finally:
         srv.shutdown()
 
+
+
+def test_openai_key_alone_is_not_reported_for_other_servers(monkeypatch):
+    for k in ("OPENROUTER_API_KEY", "ASR_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai")
+    # OPENAI_API_KEY goes to api.openai.com only: this worker cannot serve a custom OpenAI-compatible URL.
+    assert asr_api.keys_present() == {"openrouter": False, "openai": True, "openaiCustom": False}
+    assert asr_api.api_key("openai", base_url="https://api.groq.com/openai/v1") is None
+    monkeypatch.setenv("ASR_API_KEY", "k-compatible")
+    assert asr_api.keys_present()["openaiCustom"] is True
