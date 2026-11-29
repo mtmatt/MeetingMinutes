@@ -419,12 +419,13 @@ export interface TranscriberState {
   workers: {
     id: string;
     name: string;
-    keys: Record<ApiKeyName, boolean> | null;
+    /** openaiCustom: whether it has a key for an OpenAI-compatible address other than OpenAI's (absent from older workers). */
+    keys: (Record<ApiKeyName, boolean> & { openaiCustom?: boolean }) | null;
     /** What the worker can run; null for one from before pyannoteAI (local models only, plus the transcription API). */
     capabilities: { asr: string[]; diarization: string[] } | null;
   }[];
   /** Environment variables a worker reads the key from, per provider. */
-  keyVariables: Record<ApiKeyName, string[]>;
+  keyVariables: Record<ApiKeyName | "openaiCustom", string[]>;
   addresses: Record<AsrProvider, string>;
 }
 

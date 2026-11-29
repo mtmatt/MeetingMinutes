@@ -126,6 +126,19 @@ describe("where transcription runs", () => {
     expect(byName.old).toBeNull();
     expect(state.keyVariables.openrouter).toEqual(["OPENROUTER_API_KEY", "ASR_API_KEY"]);
   });
+
+  test("the admin page says whether a worker has the key for an OpenAI-compatible address other than OpenAI's", async () => {
+    const admin = await adminClient();
+    await worker.call("/worker/heartbeat", {
+      workerId: "gpu-openai-only",
+      name: "openai-only",
+      info: { apiKeys: { openrouter: false, openai: true, openaiCustom: false, pyannoteai: false } },
+    });
+    const state = (await (await admin.get("/api/admin/transcriber")).json()) as any;
+    const w = state.workers.find((x: any) => x.name === "openai-only");
+    expect(w.keys).toEqual({ openrouter: false, openai: true, openaiCustom: false, pyannoteai: false });
+    expect(state.keyVariables.openaiCustom).toEqual(["ASR_API_KEY"]);
+  });
 });
 
 describe("speaker separation by pyannoteAI", () => {

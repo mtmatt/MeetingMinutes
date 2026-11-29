@@ -40,9 +40,11 @@ export const OPENAI_BASE_URL = "https://api.openai.com/v1";
  * Environment variables a worker reads the key from, in order, per provider (as the worker does).
  * OPENAI_API_KEY only for api.openai.com itself: another OpenAI-compatible address gets ASR_API_KEY.
  */
-export const ASR_KEY_VARIABLES: Record<AsrProvider | "pyannoteai", string[]> = {
+export const ASR_KEY_VARIABLES: Record<AsrProvider | "pyannoteai" | "openaiCustom", string[]> = {
   openrouter: ["OPENROUTER_API_KEY", "ASR_API_KEY"],
   openai: ["ASR_API_KEY", "OPENAI_API_KEY"],
+  /** An OpenAI-compatible address other than OpenAI's own. */
+  openaiCustom: ["ASR_API_KEY"],
   pyannoteai: ["PYANNOTEAI_API_KEY"],
 };
 
@@ -124,7 +126,7 @@ export function resetTranscriberSettings(): TranscriberSettings {
 }
 
 /** api.openai.com itself, the only address a worker sends OPENAI_API_KEY to. */
-function isOpenAiItself(address: string): boolean {
+export function isOpenAiItself(address: string): boolean {
   try {
     const u = new URL(address);
     return u.protocol === "https:" && u.hostname.toLowerCase().replace(/\.$/, "") === "api.openai.com" && (u.port === "" || u.port === "443");
@@ -194,7 +196,8 @@ export type ApiKeyName = AsrProvider | "pyannoteai";
 export function workerApiKeys(): {
   id: string;
   name: string;
-  keys: Record<ApiKeyName, boolean> | null;
+  /** openaiCustom: present when the worker says (see WorkerCapabilities.keys). */
+  keys: (Record<ApiKeyName, boolean> & { openaiCustom?: boolean }) | null;
   capabilities: WorkerCapabilities | null;
 }[] {
   const rows = db
@@ -203,7 +206,8 @@ export function workerApiKeys(): {
     )
     .all({ since: now() - 60_000 });
   return rows.map((w) => {
-    const info = parseJson<{ apiKeys?: Partial<Record<ApiKeyName, unknown>>; asrApiKeys?: Partial<Record<ApiKeyName, unknown>>; capabilities?: unknown }>(
+    type Keys = Partial<Record<ApiKeyName | "openaiCustom", unknown>>;
+    const info = parseJson<{ apiKeys?: Keys; asrApiKeys?: Keys; capabilities?: unknown }>(
       w.info,
       {},
     );
@@ -215,7 +219,12 @@ export function workerApiKeys(): {
       name: w.name,
       keys:
         reported && typeof reported === "object"
-          ? { openrouter: reported.openrouter === true, openai: reported.openai === true, pyannoteai: reported.pyannoteai === true }
+          ? {
+              openrouter: reported.openrouter === true,
+              openai: reported.openai === true,
+              pyannoteai: reported.pyannoteai === true,
+              ...(typeof reported.openaiCustom === "boolean" ? { openaiCustom: reported.openaiCustom } : {}),
+            }
           : null,
       capabilities: caps && typeof caps === "object" ? { asr: list(caps.asr), diarization: list(caps.diarization) } : null,
     };

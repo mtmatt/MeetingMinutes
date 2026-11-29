@@ -356,7 +356,7 @@ def test_worker_reports_which_api_keys_it_has(monkeypatch):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-secret")
     info = Supervisor(multi_gpu_cfg(["0"])).workers[0].info()
-    assert info["apiKeys"] == {"openrouter": True, "openai": False, "pyannoteai": False}
+    assert info["apiKeys"] == {"openrouter": True, "openai": False, "openaiCustom": False, "pyannoteai": False}
     assert "sk-or-secret" not in json.dumps(info)
 
 
@@ -499,7 +499,7 @@ def test_capabilities_follow_what_is_installed(monkeypatch):
     # The fake backend stands in for every model.
     caps = worker_mod.capabilities(cfg("http://unused"))
     assert caps["asr"] == ["local", "api"] and caps["diarization"] == ["local", "cpu", "pyannoteai"]
-    assert set(caps["keys"]) == {"openrouter", "openai", "pyannoteai"}
+    assert set(caps["keys"]) == {"openrouter", "openai", "openaiCustom", "pyannoteai"}
     # Without qwen-asr, pyannote or sherpa-onnx installed, only the APIs.
     real = replace(cfg("http://unused"), asr_backend="transformers")
     import importlib.util

@@ -209,7 +209,7 @@ export function Transcription() {
             </div>
           </div>
 
-          <KeyStatus data={data} provider={form.api.provider} />
+          <KeyStatus data={data} provider={form.api.provider} address={address} />
 
           <p className="field-hint asr-flow">{remote ? t("asr.flowRemote", { host: new URL(address).host }) : t("asr.flowLocal")}</p>
           <p className="field-hint asr-flow">{t("asr.gpuNote")}</p>
@@ -303,10 +303,24 @@ export function Transcription() {
 }
 
 /** Whether the workers that will send the audio have a key for this service (they report it; the key never leaves them). */
-function KeyStatus({ data, provider }: { data: TranscriberState; provider: ApiKeyName }) {
+/** api.openai.com itself: the only address a worker sends OPENAI_API_KEY to. */
+function isOpenAiItself(address: string): boolean {
+  try {
+    const u = new URL(address);
+    return u.protocol === "https:" && u.hostname.toLowerCase().replace(/\.$/, "") === "api.openai.com" && (u.port === "" || u.port === "443");
+  } catch {
+    return false;
+  }
+}
+
+function KeyStatus({ data, provider, address }: { data: TranscriberState; provider: ApiKeyName; address?: string }) {
   const { t } = useI18n();
-  const variables = data.keyVariables[provider];
-  const missing = data.workers.filter((w) => !w.keys?.[provider]);
+  // Another OpenAI-compatible address takes ASR_API_KEY only (OPENAI_API_KEY goes to OpenAI alone).
+  const custom = provider === "openai" && address != null && !isOpenAiItself(address);
+  const variables = custom ? data.keyVariables.openaiCustom : data.keyVariables[provider];
+  const has = (keys: NonNullable<TranscriberState["workers"][number]["keys"]>) =>
+    custom && keys.openaiCustom !== undefined ? keys.openaiCustom : keys[provider];
+  const missing = data.workers.filter((w) => !w.keys || !has(w.keys));
   return (
     <div className="model-status" aria-live="polite">
       <div className="model-status-head">
@@ -327,7 +341,7 @@ function KeyStatus({ data, provider }: { data: TranscriberState; provider: ApiKe
                     <span className="dot" />
                     {t("asr.workerTooOld")}
                   </span>
-                ) : w.keys[provider] ? (
+                ) : has(w.keys) ? (
                   <span className="pill ok">
                     <span className="dot" />
                     {t("asr.keySet")}
