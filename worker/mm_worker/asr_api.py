@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import io
+import ipaddress
 import json
 import logging
 import os
@@ -31,6 +32,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import wave
@@ -39,6 +41,8 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
+
+from .client import is_loopback_host
 
 log = logging.getLogger("mm_worker.asr_api")
 
@@ -76,9 +80,47 @@ class ApiError(Exception):
         self.retry_after = retry_after
 
 
-def api_key(provider: str, environ: Optional[dict] = None) -> Optional[str]:
+def _is_openai_official(base_url: str) -> bool:
+    parts = urllib.parse.urlsplit(base_url)
+    return parts.scheme == "https" and (parts.hostname or "").lower().rstrip(".") == "api.openai.com" and parts.port in (None, 443)
+
+
+def _is_forbidden_host(host: str) -> bool:
+    h = host.lower().rstrip(".")
+    if h in ("metadata", "instance-data", "metadata.google.internal") or h.endswith(".metadata.google.internal"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_link_local or ip.is_unspecified or str(ip) == "fd00:ec2::254"
+
+
+def check_api_base_url(url: str) -> str:
+    """Validate a server-supplied transcription API URL: https (or loopback http), no credentials, no link-local/metadata."""
+    cleaned = url.strip().rstrip("/")
+    parts = urllib.parse.urlsplit(cleaned)
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("https", "http") or not host:
+        raise ApiError(f"Refused transcription API address {url!r}: must be https:// (or http:// on localhost).")
+    if parts.username or parts.password or parts.query or parts.fragment:
+        raise ApiError(f"Refused transcription API address {url!r}: credentials, query and fragment are not allowed.")
+    if parts.scheme == "http" and not is_loopback_host(host):
+        raise ApiError(f"Refused transcription API address {url!r}: plain http:// is only allowed for localhost.")
+    if _is_forbidden_host(host):
+        raise ApiError(f"Refused transcription API address {url!r}: link-local and metadata addresses are not allowed.")
+    return cleaned
+
+
+def api_key(provider: str, environ: Optional[dict] = None, base_url: Optional[str] = None) -> Optional[str]:
     env = os.environ if environ is None else environ
-    for name in KEY_VARIABLES.get(provider, ()):
+    variables = KEY_VARIABLES.get(provider, ())
+    # OPENAI_API_KEY belongs to api.openai.com only: never send it to an arbitrary OpenAI-compatible URL.
+    if provider == "openai" and base_url and not _is_openai_official(base_url):
+        variables = ("ASR_API_KEY",)
+    for name in variables:
         value = (env.get(name) or "").strip()
         if value:
             return value
@@ -86,8 +128,15 @@ def api_key(provider: str, environ: Optional[dict] = None) -> Optional[str]:
 
 
 def keys_present(environ: Optional[dict] = None) -> Dict[str, bool]:
-    """Which providers this worker has a key for (reported to the admin page; never the key)."""
-    return {p: api_key(p, environ) is not None for p in PROVIDERS}
+    """Which providers this worker has a key for (reported to the admin page; never the key).
+
+    "openaiCustom": a key for an OpenAI-compatible server other than api.openai.com,
+    which OPENAI_API_KEY is never sent to (ASR_API_KEY only), so the server does not
+    hand such work to a worker that only has OPENAI_API_KEY.
+    """
+    present = {p: api_key(p, environ) is not None for p in PROVIDERS}
+    present["openaiCustom"] = api_key("openai", environ, base_url="https://compatible.invalid/v1") is not None
+    return present
 
 
 def language_code(language: Optional[str]) -> Optional[str]:
@@ -175,8 +224,17 @@ def settings_from_job(asr: dict) -> ApiSettings:
         # OpenRouter key must never go wherever a server (or whoever controls it) says.
         base = DEFAULT_BASE_URLS[provider]
     else:
-        base = (asr.get("baseUrl") or "").strip().rstrip("/") or DEFAULT_BASE_URLS[provider]
+        raw = (asr.get("baseUrl") or "").strip().rstrip("/")
+        base = check_api_base_url(raw) if raw else DEFAULT_BASE_URLS[provider]
     return ApiSettings(provider=provider, model=model, base_url=base)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"Unexpected redirect ({code})", headers, fp)
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 class ApiTranscriber:
@@ -197,7 +255,7 @@ class ApiTranscriber:
         self.concurrency = max(1, concurrency)
         self.timeout = timeout
         self.retries = max(0, retries)
-        self._open = opener or urllib.request.urlopen
+        self._open = opener or _NO_REDIRECT_OPENER.open
         self._sleep = sleep
         # verbose_json also returns the detected language; providers that refuse it get plain json.
         self._verbose = True
@@ -209,7 +267,8 @@ class ApiTranscriber:
 
     def load(self):
         if not self.key:
-            names = " or ".join(KEY_VARIABLES[self.settings.provider])
+            vars_for = ("ASR_API_KEY",) if (self.settings.provider == "openai" and not _is_openai_official(self.settings.base_url)) else KEY_VARIABLES[self.settings.provider]
+            names = " or ".join(vars_for)
             raise ApiError(
                 f"Transcription is set to use {self.settings.provider}, but this worker has no API key: set {names} in the worker's .env and restart it."
             )

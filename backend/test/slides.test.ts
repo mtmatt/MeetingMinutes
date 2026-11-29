@@ -183,7 +183,9 @@ describe("slides", () => {
     const { meeting } = (await (await c.get(`/api/meetings/${id}`)).json()) as any;
     const second = meeting.slides.find((x: any) => x.at === 60).id;
     expect(s.content).toContain(`![The cost table](slide:${second})`);
-    expect(s.content).not.toContain("slide:9");
+    // The model's "slide:9" (no such slide) is dropped. Matched whole: a stored slide's random id may start with 9.
+    expect(s.content).not.toMatch(/slide:9\)/);
+    expect(s.content.match(/slide:[\w-]+/g)).toEqual([`slide:${second}`]);
     expect(s.content).not.toContain("evil.example");
     // The prompt asked for it.
     expect(readFileSync(process.env.FAKE_ANTHROPIC_PROMPT_FILE!, "utf8")).toContain("![short description](slide:N)");

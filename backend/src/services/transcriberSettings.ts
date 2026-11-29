@@ -36,10 +36,15 @@ export type AsrProvider = (typeof ASR_PROVIDERS)[number];
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const OPENAI_BASE_URL = "https://api.openai.com/v1";
 
-/** Environment variables a worker reads the key from, in order, per provider (as the worker does). */
-export const ASR_KEY_VARIABLES: Record<AsrProvider | "pyannoteai", string[]> = {
+/**
+ * Environment variables a worker reads the key from, in order, per provider (as the worker does).
+ * OPENAI_API_KEY only for api.openai.com itself: another OpenAI-compatible address gets ASR_API_KEY.
+ */
+export const ASR_KEY_VARIABLES: Record<AsrProvider | "pyannoteai" | "openaiCustom", string[]> = {
   openrouter: ["OPENROUTER_API_KEY", "ASR_API_KEY"],
   openai: ["ASR_API_KEY", "OPENAI_API_KEY"],
+  /** An OpenAI-compatible address other than OpenAI's own. */
+  openaiCustom: ["ASR_API_KEY"],
   pyannoteai: ["PYANNOTEAI_API_KEY"],
 };
 
@@ -120,6 +125,16 @@ export function resetTranscriberSettings(): TranscriberSettings {
   return transcriberSettings();
 }
 
+/** api.openai.com itself, the only address a worker sends OPENAI_API_KEY to. */
+export function isOpenAiItself(address: string): boolean {
+  try {
+    const u = new URL(address);
+    return u.protocol === "https:" && u.hostname.toLowerCase().replace(/\.$/, "") === "api.openai.com" && (u.port === "" || u.port === "443");
+  } catch {
+    return false;
+  }
+}
+
 /** The address requests go to. */
 export function apiAddress(api: TranscriberSettings["api"]): string {
   if (api.provider === "openrouter") return OPENROUTER_BASE_URL;
@@ -148,8 +163,12 @@ export function currentVoiceModel(s: TranscriberSettings = transcriberSettings()
 export interface WorkerCapabilities {
   asr: string[];
   diarization: string[];
-  /** Which API keys the worker has; workers from before this do not say (assumed to have them). */
-  keys?: Partial<Record<AsrProvider | "pyannoteai", boolean>>;
+  /**
+   * Which API keys the worker has; workers from before this do not say (assumed to have them).
+   * openaiCustom: a key for an OpenAI-compatible server other than api.openai.com (ASR_API_KEY;
+   * OPENAI_API_KEY is only ever sent to OpenAI). Not said by workers from before it.
+   */
+  keys?: Partial<Record<AsrProvider | "pyannoteai" | "openaiCustom", boolean>>;
 }
 
 const LEGACY_CAPABILITIES: WorkerCapabilities = { asr: ["local", "api"], diarization: ["local"] };
@@ -158,9 +177,11 @@ const LEGACY_CAPABILITIES: WorkerCapabilities = { asr: ["local", "api"], diariza
 export function canRun(caps: WorkerCapabilities | undefined, s: TranscriberSettings = transcriberSettings()) {
   const c = caps ?? LEGACY_CAPABILITIES;
   // Without the key it would only fail: a worker that says it has none is not handed the job.
-  const hasKey = (name: AsrProvider | "pyannoteai") => !c.keys || c.keys[name] === true;
+  const hasKey = (name: AsrProvider | "pyannoteai" | "openaiCustom") => !c.keys || c.keys[name] === true;
   const diarize = c.diarization.includes(s.diarization) && (s.diarization !== "pyannoteai" || hasKey("pyannoteai"));
-  const asr = c.asr.includes(s.engine) && (s.engine !== "api" || hasKey(s.api.provider));
+  // An OpenAI-compatible server other than OpenAI takes ASR_API_KEY only, when the worker says so.
+  const apiKey = s.api.provider === "openai" && !isOpenAiItself(apiAddress(s.api)) && c.keys && "openaiCustom" in c.keys ? "openaiCustom" : s.api.provider;
+  const asr = c.asr.includes(s.engine) && (s.engine !== "api" || hasKey(apiKey));
   return { transcribe: diarize && asr, voiceprint: diarize };
 }
 
@@ -175,7 +196,8 @@ export type ApiKeyName = AsrProvider | "pyannoteai";
 export function workerApiKeys(): {
   id: string;
   name: string;
-  keys: Record<ApiKeyName, boolean> | null;
+  /** openaiCustom: present when the worker says (see WorkerCapabilities.keys). */
+  keys: (Record<ApiKeyName, boolean> & { openaiCustom?: boolean }) | null;
   capabilities: WorkerCapabilities | null;
 }[] {
   const rows = db
@@ -184,7 +206,8 @@ export function workerApiKeys(): {
     )
     .all({ since: now() - 60_000 });
   return rows.map((w) => {
-    const info = parseJson<{ apiKeys?: Partial<Record<ApiKeyName, unknown>>; asrApiKeys?: Partial<Record<ApiKeyName, unknown>>; capabilities?: unknown }>(
+    type Keys = Partial<Record<ApiKeyName | "openaiCustom", unknown>>;
+    const info = parseJson<{ apiKeys?: Keys; asrApiKeys?: Keys; capabilities?: unknown }>(
       w.info,
       {},
     );
@@ -196,7 +219,12 @@ export function workerApiKeys(): {
       name: w.name,
       keys:
         reported && typeof reported === "object"
-          ? { openrouter: reported.openrouter === true, openai: reported.openai === true, pyannoteai: reported.pyannoteai === true }
+          ? {
+              openrouter: reported.openrouter === true,
+              openai: reported.openai === true,
+              pyannoteai: reported.pyannoteai === true,
+              ...(typeof reported.openaiCustom === "boolean" ? { openaiCustom: reported.openaiCustom } : {}),
+            }
           : null,
       capabilities: caps && typeof caps === "object" ? { asr: list(caps.asr), diarization: list(caps.diarization) } : null,
     };

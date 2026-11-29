@@ -32,6 +32,8 @@ const TRANSFER_KBPS = 48;
 export const transferTuning = {
   /** Originals smaller than this are sent as they are (a few minutes of compressed audio). */
   minOriginalBytes: 8 * 1024 * 1024,
+  /** Bound ffmpeg encoding to MAX_AUDIO_HOURS (+2s slack so the worker still sees over-limit files). */
+  maxAudioSec: config.media.maxAudioHours * 3600,
 };
 /** The copy must be at most this share of the original's size to be worth sending instead. */
 const MAX_RATIO = 0.8;
@@ -175,11 +177,13 @@ async function encode(id: string, bin: string, src: { path: string; source: stri
   const out = join(dir, TRANSFER_FILE);
   const started = performance.now();
   const meta: TransferMeta = { source: src.source, size: src.size, mtimeMs: src.mtimeMs, use: "original", hasVideo: null };
+  const maxSec = transferTuning.maxAudioSec > 0 ? Math.ceil(transferTuning.maxAudioSec) + 2 : 0;
   const args = [
     bin, "-hide_banner", "-nostdin", "-nostats", "-y",
     // Uploaded media is untrusted: local files only, never URLs a crafted playlist points at.
     "-protocol_whitelist", "file",
     "-i", src.path,
+    ...(maxSec > 0 ? ["-t", String(maxSec)] : []),
     "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "48000",
     "-c:a", "libopus", "-b:a", `${TRANSFER_KBPS}k`, "-application", "voip",
     "-f", "ogg", tmp,

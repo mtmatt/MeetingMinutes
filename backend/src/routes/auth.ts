@@ -328,8 +328,14 @@ authRoutes.post("/logout", (c) => {
 // ------------------------------------------------------------- invites
 
 authRoutes.get("/invites/:token", (c) => {
+  const ip = c.get("clientIp");
+  const retry = tokenLimiter.check(ip);
+  if (retry) httpError(429, `Too many attempts. Try again in ${retry}s.`, "rate_limited");
   const invite = findInvite(c.req.param("token"));
-  if (!invite) httpError(404, "This link is invalid or has expired.", "invalid_invite");
+  if (!invite) {
+    tokenLimiter.hit(ip);
+    httpError(404, "This link is invalid or has expired.", "invalid_invite");
+  }
   const target = invite.target_user_id ? findUserById(invite.target_user_id) : null;
   return c.json({ kind: invite.kind, role: invite.role, username: target?.username ?? null, expiresAt: invite.expires_at });
 });

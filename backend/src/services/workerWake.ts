@@ -4,7 +4,7 @@ import { db, now } from "../db";
 import { parseJson } from "../lib/util";
 import { deleteSetting, readSetting, writeSetting } from "./settingsStore";
 import { config } from "../config";
-import { isForbiddenHost, isLoopbackUrl } from "./summarySettings";
+import { assertSafeHost, isForbiddenHost, isLoopbackUrl } from "./summarySettings";
 import { type WorkerCapabilities, canRun } from "./transcriberSettings";
 import { effectiveSettings, fallbackDelaySec } from "./workerProfiles";
 
@@ -152,6 +152,7 @@ export async function wakeWorker(
   if (remember) states.set(keyId, state);
   let result: { ok: boolean; status: number | null; error: string | null; running?: boolean };
   try {
+    await assertSafeHost(url, { allowLoopback: config.isTest && isLoopbackUrl(url) });
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-MM-Wake": wakeSignature(key.token_hash, keyId, t) },

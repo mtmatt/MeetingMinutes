@@ -113,4 +113,31 @@ describe.skipIf(!ffmpeg)("the audio-only copy a remote worker downloads", () => 
     expect(existsSync(join(meetingDir(id), TRANSFER_FILE))).toBe(false);
     expect(existsSync(join(meetingDir(id), "transfer.json"))).toBe(false);
   });
+
+  test("caps the transfer encode duration at maxAudioSec (+2s slack)", async () => {
+    const savedMax = transferTuning.maxAudioSec;
+    transferTuning.maxAudioSec = 1; // 1 + 2 = 3s cap on the 10s test video
+    try {
+      const owner = await memberClient("transfer-cap");
+      const id = await upload(owner, "long.mp4", video);
+      const { id: keyId, token } = await enroll("Cap GPU");
+      const wid = `${keyId}-gpu0`;
+      const job = await claim(token, wid, id);
+      const url = `${job.media.transfer.url}&workerId=${wid}`;
+      const first = await call(token, "GET", url);
+      if (first.status === 202) await transfersSettled();
+      const res = await call(token, "GET", url);
+      expect(res.status).toBe(200);
+      const oggPath = join(meetingDir(id), TRANSFER_FILE);
+      const probe = Bun.spawnSync([ffmpeg!, "-hide_banner", "-i", oggPath], { stderr: "pipe" });
+      const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(probe.stderr.toString());
+      expect(m).not.toBeNull();
+      const sec = Number(m![1]) * 3600 + Number(m![2]) * 60 + Number(m![3]);
+      // 10s source capped to ~3s (1s limit + 2s slack), never the full 10s.
+      expect(sec).toBeLessThan(5);
+      await call(token, "POST", `/jobs/${job.jobId}/fail`, { workerId: wid, error: "done testing cap", retryable: false });
+    } finally {
+      transferTuning.maxAudioSec = savedMax;
+    }
+  });
 });

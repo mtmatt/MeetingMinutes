@@ -13,13 +13,13 @@ export const TEXT_JSON_LIMIT_BYTES = 1024 * 1024;
  */
 export const SMALL_JSON_LIMIT_BYTES = 64 * 1024;
 
-/** The request body as text, refusing (413) as soon as it is known to be longer than `maxBytes`. */
-export async function readText(c: Context, maxBytes: number): Promise<string> {
+/** The request body as bytes, refusing (413) as soon as it is known to be longer than `maxBytes`. */
+export async function readBytes(c: Context, maxBytes: number): Promise<Uint8Array> {
   const tooLarge = () => httpError(413, "The request is too large.", "too_large");
   const declared = Number(c.req.header("content-length") ?? "");
   if (Number.isFinite(declared) && declared > maxBytes) tooLarge();
   const stream = c.req.raw.body;
-  if (!stream) return "";
+  if (!stream) return new Uint8Array(0);
   // The length a client declares is its own claim (and absent with chunked encoding): count what arrives.
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
@@ -34,7 +34,12 @@ export async function readText(c: Context, maxBytes: number): Promise<string> {
     }
     chunks.push(value);
   }
-  return new TextDecoder().decode(Buffer.concat(chunks));
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+/** The request body as text, refusing (413) as soon as it is known to be longer than `maxBytes`. */
+export async function readText(c: Context, maxBytes: number): Promise<string> {
+  return new TextDecoder().decode(await readBytes(c, maxBytes));
 }
 
 /**

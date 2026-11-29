@@ -126,6 +126,19 @@ describe("where transcription runs", () => {
     expect(byName.old).toBeNull();
     expect(state.keyVariables.openrouter).toEqual(["OPENROUTER_API_KEY", "ASR_API_KEY"]);
   });
+
+  test("the admin page says whether a worker has the key for an OpenAI-compatible address other than OpenAI's", async () => {
+    const admin = await adminClient();
+    await worker.call("/worker/heartbeat", {
+      workerId: "gpu-openai-only",
+      name: "openai-only",
+      info: { apiKeys: { openrouter: false, openai: true, openaiCustom: false, pyannoteai: false } },
+    });
+    const state = (await (await admin.get("/api/admin/transcriber")).json()) as any;
+    const w = state.workers.find((x: any) => x.name === "openai-only");
+    expect(w.keys).toEqual({ openrouter: false, openai: true, openaiCustom: false, pyannoteai: false });
+    expect(state.keyVariables.openaiCustom).toEqual(["ASR_API_KEY"]);
+  });
 });
 
 describe("speaker separation by pyannoteAI", () => {
@@ -246,5 +259,22 @@ describe("speaker separation on the CPU", () => {
     if (legacy.status === 200) expect(((await legacy.json()) as any).job.meetingId).not.toBe(id2);
     const state = (await (await (await memberClient("cpu-reader")).get("/api/auth/state")).json()) as any;
     expect(state.transcriber.diarization).toBe("cpu");
+  });
+});
+
+describe("which worker gets OpenAI-compatible work", () => {
+  test("only a worker with ASR_API_KEY serves a server other than OpenAI; OPENAI_API_KEY goes to OpenAI alone", async () => {
+    const { canRun, transcriberSettings } = await import("../src/services/transcriberSettings");
+    const base = transcriberSettings();
+    const s = (baseUrl: string) => ({ ...base, engine: "api" as const, diarization: "local" as const, api: { provider: "openai" as const, model: "whisper-large-v3", baseUrl } });
+    const openaiOnly = { asr: ["local", "api"], diarization: ["local"], keys: { openrouter: false, openai: true, openaiCustom: false, pyannoteai: false } };
+    const compatible = { ...openaiOnly, keys: { ...openaiOnly.keys, openaiCustom: true } };
+    // From before the worker said: as before, its "openai" answer stands.
+    const older = { ...openaiOnly, keys: { openrouter: false, openai: true, pyannoteai: false } };
+    expect(canRun(openaiOnly, s("")).transcribe).toBe(true);
+    expect(canRun(openaiOnly, s("https://api.openai.com/v1")).transcribe).toBe(true);
+    expect(canRun(openaiOnly, s("https://api.groq.com/openai/v1")).transcribe).toBe(false);
+    expect(canRun(compatible, s("https://api.groq.com/openai/v1")).transcribe).toBe(true);
+    expect(canRun(older, s("https://api.groq.com/openai/v1")).transcribe).toBe(true);
   });
 });
