@@ -14,7 +14,9 @@ PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 OWNER=$(stat -c %U "$PROJECT_DIR" 2>/dev/null || echo root)
 if [ "$(id -u)" = 0 ] && [ "$OWNER" != root ] && [ "$OWNER" != UNKNOWN ] && id -u "$OWNER" >/dev/null 2>&1; then
   # A terminal stays attached (reset-password asks for the new password).
-  exec runuser -u "$OWNER" -- env HOME="$(getent passwd "$OWNER" | cut -d: -f6)" "$0" "$@"
+  # By its full path, from the project: root's own directory may be closed to that user.
+  cd "$PROJECT_DIR"
+  exec runuser -u "$OWNER" -- env HOME="$(getent passwd "$OWNER" | cut -d: -f6)" "$PROJECT_DIR/scripts/admin.sh" "$@"
 fi
 export PATH="$HOME/.bun/bin:$PATH"
 command -v bun >/dev/null || { echo "Bun is not installed for $(id -un) (~/.bun/bin/bun): run scripts/install.sh as $(id -un)." >&2; exit 1; }

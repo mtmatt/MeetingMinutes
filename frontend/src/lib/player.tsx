@@ -42,12 +42,17 @@ interface PlayerValue {
  * Why the recording does not play, when it does not: shown in the player
  * instead of a play button that silently does nothing.
  */
-export type PlayError = "deleted" | "missing" | "signedOut" | "format" | "blocked" | "network" | "stalled";
+export type PlayError = "deleted" | "missing" | "signedOut" | "format" | "blocked" | "network" | "stalled" | "slow";
 
 /** How long a press of play may go without sound before the player looks into why. */
 const STALL_MS = 8000;
 
-/** Asks the server about the file once the browser gave up on it: its answer says why. */
+/**
+ * Asks the server about the file once the browser gave up on it (or, with
+ * `stalled`, has waited too long): its answer says why. Waiting with a server
+ * that answers is a slow connection ("slow"); one that does not answer in time
+ * is "stalled".
+ */
 async function diagnose(el: HTMLMediaElement, stalled = false): Promise<PlayError> {
   const decode = el.error?.code === MediaError.MEDIA_ERR_DECODE || el.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
   // A request that never gets an answer (no free connection to the site, a server that
@@ -65,8 +70,8 @@ async function diagnose(el: HTMLMediaElement, stalled = false): Promise<PlayErro
   } finally {
     clearTimeout(timer);
   }
-  // The server sends the file: the browser could not use it, or is still waiting for it.
-  return decode ? "format" : stalled ? "stalled" : "network";
+  // The server answers: the browser could not use the file, or it arrives too slowly.
+  return decode ? "format" : stalled ? "slow" : "network";
 }
 
 const PlayerContext = createContext<PlayerValue | null>(null);
@@ -99,6 +104,9 @@ export function PlayerProvider({ children, fallbackDuration }: { children: React
     el.play().then(
       () => setError(null),
       (e: unknown) => {
+        // Refused outright: the reason below stands, no need to wait for a stall.
+        if (stallTimer.current) clearTimeout(stallTimer.current);
+        stallTimer.current = null;
         const name = (e as { name?: string })?.name;
         // Interrupted by a pause or a new source: not a failure.
         if (name === "AbortError") return;
@@ -126,6 +134,14 @@ export function PlayerProvider({ children, fallbackDuration }: { children: React
       setClip(null);
     },
     [setClip],
+  );
+
+  // Leaving the page: no stall check after it.
+  useEffect(
+    () => () => {
+      if (stallTimer.current) clearTimeout(stallTimer.current);
+    },
+    [],
   );
 
   // Coarse React state at ~4 Hz; fine-grained updates go to subscribers via rAF.
