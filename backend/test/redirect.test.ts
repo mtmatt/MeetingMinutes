@@ -85,4 +85,18 @@ describe("the old port while the site moves (handoff)", () => {
     await handoff(req("https://203.0.113.10:8443/", { host: "203.0.113.10:8443", headers: { accept: "text/html" } }), null);
     expect(seen).toEqual(["/"]);
   });
+
+  test("Host: localhost is accepted only from a loopback connection, not from remote peers", async () => {
+    const remote = { requestIP: () => ({ address: "203.0.113.55", family: "IPv4", port: 50000 }) };
+    const local = { requestIP: () => ({ address: "127.0.0.1", family: "IPv4", port: 50000 }) };
+    expect((await on(false)(req("http://localhost/x", { host: "localhost" }), remote)).status).toBe(421);
+    expect((await on(false)(req("http://localhost/x", { host: "localhost" }), local)).status).toBe(308);
+    seen.length = 0;
+    await handoff(req("https://localhost/x", { host: "localhost", headers: { accept: "text/html" } }), remote);
+    expect(seen).toEqual(["/x"]);
+    seen.length = 0;
+    const localHandoff = await handoff(req("https://localhost/x", { host: "localhost", headers: { accept: "text/html" } }), local);
+    expect(localHandoff.status).toBe(200);
+    expect(seen).toEqual([]);
+  });
 });

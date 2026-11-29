@@ -240,7 +240,7 @@ class Models:
         settings = settings_from_job(job.get("asr") or {})
         api = ApiTranscriber(
             settings,
-            api_key(settings.provider),
+            api_key(settings.provider, base_url=settings.base_url),
             concurrency=self.cfg.asr_api_concurrency,
             timeout=self.cfg.asr_api_timeout,
         ).load()

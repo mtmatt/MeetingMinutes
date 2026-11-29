@@ -13,6 +13,13 @@ import { config, normalizeHost } from "./config";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "::1"]);
 
+function peerIsLoopback(req: Request, server: unknown): boolean {
+  const addr = (server as { requestIP?: (r: Request) => { address?: string } | null } | null)?.requestIP?.(req)?.address;
+  if (!addr) return false;
+  const a = addr.toLowerCase();
+  return a === "::1" || /^(::ffff:)?127(\.\d{1,3}){3}$/.test(a);
+}
+
 function hostOf(req: Request): string | null {
   const raw = req.headers.get("host");
   if (!raw) return null;
@@ -41,7 +48,7 @@ export function redirectHandler(opts: {
   const allowed = opts.allowedHosts ?? config.allowedHosts;
   return (req: Request, server: unknown): Response | Promise<Response> => {
     const host = hostOf(req);
-    if (allowed.length && !(host && (allowed.includes(host) || LOOPBACK.has(host)))) {
+    if (allowed.length && !(host && (allowed.includes(host) || (LOOPBACK.has(host) && peerIsLoopback(req, server))))) {
       return new Response("Misdirected request.\n", { status: 421, headers: { "Content-Type": "text/plain; charset=utf-8", Connection: "close" } });
     }
     const path = new URL(req.url).pathname;
@@ -158,7 +165,7 @@ export function handoffHandler(opts: {
   return (req: Request, server: unknown): Response | Promise<Response> => {
     const url = new URL(req.url);
     const host = hostOf(req);
-    const known = !allowed.length || (host && (allowed.includes(host) || LOOPBACK.has(host)));
+    const known = !allowed.length || (host && (allowed.includes(host) || (LOOPBACK.has(host) && peerIsLoopback(req, server))));
     if (known && isPageRequest(req, url.pathname) && !staying(req)) {
       return new Response(req.method === "HEAD" ? null : page, {
         headers: {
