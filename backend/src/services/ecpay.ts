@@ -62,7 +62,13 @@ function dotNetEncode(s: string): string {
 export function checkMacValue(fields: Record<string, string>, hashKey = config.ecpay.hashKey, hashIv = config.ecpay.hashIv): string {
   const keys = Object.keys(fields)
     .filter((k) => k !== "CheckMacValue")
-    .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+    // Byte order, ignoring case (as ECPay's own SDKs: strcasecmp), not a locale's order, which
+    // puts "_" before digits.
+    .sort((a, b) => {
+      const x = a.toLowerCase();
+      const y = b.toLowerCase();
+      return x < y ? -1 : x > y ? 1 : 0;
+    });
   const raw = `HashKey=${hashKey}&${keys.map((k) => `${k}=${fields[k]}`).join("&")}&HashIV=${hashIv}`;
   return new Bun.CryptoHasher("sha256").update(dotNetEncode(raw)).digest("hex").toUpperCase();
 }
@@ -93,9 +99,17 @@ export function getOrder(id: string): OrderRow | null {
   return db.query<OrderRow, { id: string }>("SELECT * FROM payment_orders WHERE id = $id").get({ id });
 }
 
-/** Where ECPay sends people and notifications: PUBLIC_URL, else the address the request came to. */
+/**
+ * Where ECPay sends people and notifications: PUBLIC_URL, else (the test shop
+ * only: the real one is not on sale without PUBLIC_URL) the address the request came to.
+ */
 export function siteBase(requestUrl: string): string {
   return config.publicUrl || new URL(requestUrl).origin;
+}
+
+/** An order made with the shop (test or real, and merchant) the site uses now; others are left alone. */
+function ourShop(order: OrderRow): boolean {
+  return order.merchant_id === config.ecpay.merchantId && order.mode === config.ecpay.mode;
 }
 
 export function createOrder(userId: string, pkg: CreditPackage, locale: "en" | "zh-TW", terms: { version: number | null } | null = null): OrderRow {
@@ -158,7 +172,7 @@ export type ApplyOutcome = "paid" | "already_paid" | "pending" | "failed" | "ign
 export function applyResult(fields: Record<string, string>, source: "notify" | "result" | "query", base: string | null = config.publicUrl || null): { outcome: ApplyOutcome; order: OrderRow | null; reason?: string } {
   const order = getOrder(fields.MerchantTradeNo ?? "");
   if (!order) return { outcome: "ignored", order: null, reason: "unknown order" };
-  if (order.merchant_id !== config.ecpay.merchantId) return { outcome: "ignored", order, reason: "another shop's order" };
+  if (!ourShop(order)) return { outcome: "ignored", order, reason: "another shop's order (or the test shop's)" };
   // A query reports TradeStatus 1 for paid; notifications RtnCode 1.
   const paid = source === "query" ? fields.TradeStatus === "1" : fields.RtnCode === "1";
   const amount = Number(source === "query" ? fields.TradeAmt : (fields.TradeAmt ?? fields.TotalAmount));
@@ -205,7 +219,7 @@ export function applyResult(fields: Record<string, string>, source: "notify" | "
   console.log(`[ecpay] order ${order.id} paid (${source}): +${order.points} points for user ${order.user_id ?? "(deleted)"}`);
   const user = order.user_id ? findUserById(order.user_id) : null;
   if (user?.email && balance != null && base) {
-    sendMailLater(receiptMail(user.email, mailLocale(user.locale), { id: order.id, points: order.points, amount: order.amount, method: updated.payment_type }, Math.floor(balance / MILLI), `${base}/billing`));
+    sendMailLater(receiptMail(user.email, mailLocale(user.locale), { id: order.id, points: order.points, amount: order.amount, method: updated.payment_type }, balance / MILLI, `${base}/billing`));
   }
   return { outcome: "paid", order: updated };
 }
@@ -213,7 +227,11 @@ export function applyResult(fields: Record<string, string>, source: "notify" | "
 /** ATM account / store code to pay to, from PaymentInfoURL. */
 export function applyPaymentInfo(fields: Record<string, string>): boolean {
   const order = getOrder(fields.MerchantTradeNo ?? "");
-  if (!order || order.status === "paid") return !!order;
+  if (!order || order.status === "paid" || !ourShop(order)) return !!order;
+  if (fields.TradeAmt != null && Number(fields.TradeAmt) !== order.amount) {
+    console.error(`[ecpay] order ${order.id}: payment info for NT$${fields.TradeAmt}, expected NT$${order.amount}; ignored`);
+    return true;
+  }
   // 2: ATM account issued; 10100073: convenience-store code issued.
   const ok = fields.RtnCode === "2" || fields.RtnCode === "10100073";
   const info = ok
@@ -227,7 +245,7 @@ export function applyPaymentInfo(fields: Record<string, string>): boolean {
     : null;
   db.query(
     `UPDATE payment_orders SET payment_info = COALESCE($info, payment_info), payment_type = COALESCE($pt, payment_type),
-       trade_no = COALESCE($tn, trade_no), error = $e, updated_at = $t WHERE id = $id`,
+       trade_no = COALESCE($tn, trade_no), error = $e, updated_at = $t WHERE id = $id AND status = 'pending'`,
   ).run({
     id: order.id,
     info: info ? JSON.stringify(info) : null,
@@ -241,6 +259,8 @@ export function applyPaymentInfo(fields: Record<string, string>): boolean {
 
 /** Ask ECPay how an order stands (when its notification may have been missed), and apply the answer. */
 export async function queryOrder(order: OrderRow, base: string | null = config.publicUrl || null): Promise<ApplyOutcome> {
+  // An order from the test shop (or another merchant) is not asked about with this shop's keys.
+  if (!ourShop(order)) return "ignored";
   const fields: Record<string, string> = {
     MerchantID: config.ecpay.merchantId,
     MerchantTradeNo: order.id,

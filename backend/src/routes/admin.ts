@@ -62,7 +62,7 @@ import { billingSettings, billingSettingsMeta, billingSettingsSchema, saveBillin
 import { listWakeState, setWakeUrl, wakeUrlSchema, wakeWorker } from "../services/workerWake";
 import { adminAnnouncements, announcementInput, createAnnouncement, deleteAnnouncement, updateAnnouncement } from "../services/announcements";
 import { TERMS_MAX, saveTerms, termsText, termsUpdatedAt } from "../services/terms";
-import { getOrder, publicEcpayInfo, publicOrder, queryOrder, type OrderRow } from "../services/ecpay";
+import { getOrder, publicEcpayInfo, publicOrder, queryOrder, siteBase, type OrderRow } from "../services/ecpay";
 import { MailError, mailLocale, publicMailInfo, sendMail, testMail } from "../services/mail";
 import {
   EVENT_KINDS,
@@ -597,8 +597,9 @@ adminRoutes.get("/orders", (c) => {
 adminRoutes.post("/orders/:id/refresh", async (c) => {
   const order = getOrder(c.req.param("id"));
   if (!order) httpError(404, "Order not found.", "not_found");
+  if (order.status === "paid") return c.json({ order: publicOrder(order) });
   try {
-    await queryOrder(order);
+    await queryOrder(order, siteBase(c.req.url));
   } catch (e) {
     httpError(503, `ECPay could not be asked: ${e instanceof Error ? e.message : e}`, "payment_unreachable");
   }
@@ -622,6 +623,13 @@ adminRoutes.post("/users/:id/credits", async (c) => {
     SMALL_JSON_LIMIT_BYTES,
   );
   const balance = db.transaction(() => addCredits(target.id, Math.round(input.points * MILLI), { kind: "adjust", note: input.note, createdBy: c.get("user").id }))();
+  // In the security log too: points given by hand are money.
+  recordEvent("account", {
+    ip: c.get("clientIp"),
+    username: target.username,
+    userId: target.id,
+    detail: `${input.points > 0 ? "+" : ""}${input.points} points by ${c.get("user").username}: ${input.note}`,
+  });
   return c.json({ balance, user: publicUser(findUserById(target.id)!) });
 });
 

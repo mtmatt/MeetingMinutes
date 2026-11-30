@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
-import { CreditsError, MILLI, chargeTranscription, jobCreditLimit, summaryHold } from "./credits";
+import { CreditsError, MILLI, chargeTranscription, jobCreditLimit, summaryHold, transcriptionCost } from "./credits";
 import { open } from "node:fs/promises";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -477,8 +477,13 @@ export function claimJob(
       t,
     });
     touchMeeting(m);
+    // The worker may transcribe as much as the points left pay for (the length the browser declared
+    // can be wrong, or false). All of that is set aside while it runs, so that what it may spend
+    // cannot also be spent on a summary or a correction meanwhile; the real cost is charged when it
+    // is done, and the rest comes back.
     const maxSec = jobCreditLimit(m.owner_id, m.id, job.hold);
-    db.query("UPDATE jobs SET max_sec = $s WHERE id = $id").run({ id: job.id, s: maxSec });
+    const cover = maxSec != null && job.hold != null ? Math.max(job.hold, transcriptionCost(maxSec)) : job.hold;
+    db.query("UPDATE jobs SET max_sec = $s, hold = $h WHERE id = $id").run({ id: job.id, s: maxSec, h: cover });
     return {
       ...base,
       options: { ...DEFAULT_OPTIONS, ...parseJson<Partial<TranscribeOptions>>(m.options, {}) },

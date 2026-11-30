@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { config } from "../src/config";
 import { db } from "../src/db";
-import { checkMacValue, taipeiTime } from "../src/services/ecpay";
+import { applyPaymentInfo, applyResult, checkMacValue, getOrder, taipeiTime } from "../src/services/ecpay";
+import { addCredits, transcriptionCost } from "../src/services/credits";
 import { outbox } from "../src/services/mail";
 import { mailIpLimiter, registerLimiter } from "../src/auth/ratelimit";
 import { Client, adminClient, memberClient, waitFor, worker } from "./helpers";
@@ -98,6 +99,11 @@ describe("CheckMacValue", () => {
     };
     expect(checkMacValue(fields, "pwFHCqoQZGmho4w6", "EkRm7iFT261dpevs")).toBe("6C51C9E6888DE861FD62FB1DD17029FC742634498FD813DC43D4243B5685B840");
     expect(taipeiTime(Date.UTC(2026, 10, 25, 18, 5, 9))).toBe("2026/11/26 02:05:09");
+    // Names in byte order ignoring case, as ECPay's SDKs sort them (strcasecmp): "a0" before "a_b",
+    // where a locale's order puts the underscore first.
+    const raw = "HashKey=k&a0=2&a_b=1&B=3&HashIV=i";
+    const expected = new Bun.CryptoHasher("sha256").update(encodeURIComponent(raw).replace(/%20/g, "+").toLowerCase()).digest("hex").toUpperCase();
+    expect(checkMacValue({ a_b: "1", B: "3", a0: "2" }, "k", "i")).toBe(expected);
   });
 });
 
@@ -274,6 +280,40 @@ describe("buying minutes", () => {
     expect(lastMailTo("buyer@example.com").subject).toContain("payment received (60 points)");
   });
 
+  test("orders of the test shop, or another merchant, are left alone; payment info must match the order", async () => {
+    const c = await signedUp("shop-buyer");
+    const { order } = await buy(c);
+    // As if the site had since moved to the real shop: a result for the old test order adds nothing.
+    db.query("UPDATE payment_orders SET mode = 'production' WHERE id = $id").run({ id: order.id });
+    expect(await (await postEcpay("notify", paid(order.id, 150))).text()).toBe("1|OK");
+    expect(((await (await c.get("/api/billing")).json()) as any).balance).toBe(0);
+    const fields = Object.fromEntries(new URLSearchParams(paid(order.id, 150)));
+    expect(applyResult(fields, "query").reason).toContain("another shop");
+    db.query("UPDATE payment_orders SET mode = 'stage' WHERE id = $id").run({ id: order.id });
+
+    // Payment info for another amount, or for an order already paid, changes nothing.
+    const info = (amount: string) =>
+      Object.fromEntries(new URLSearchParams(ecpayForm({ MerchantTradeNo: order.id, RtnCode: "2", PaymentType: "ATM_TAISHIN", TradeAmt: amount, BankCode: "812", vAccount: "123" })));
+    applyPaymentInfo(info("9999"));
+    expect(getOrder(order.id)!.payment_info).toBeNull();
+    applyPaymentInfo(info("150"));
+    expect(getOrder(order.id)!.payment_info).toContain("123");
+    expect(await (await postEcpay("notify", paid(order.id, 150))).text()).toBe("1|OK");
+    db.query("UPDATE payment_orders SET payment_info = NULL WHERE id = $id").run({ id: order.id });
+    applyPaymentInfo(info("150"));
+    expect(getOrder(order.id)!.payment_info).toBeNull();
+
+    // The receipt says how it was paid and the balance to a tenth.
+    const mail = lastMailTo("shop-buyer@example.com");
+    expect(mail.text).toContain("Paid by: credit card");
+    expect(mail.text).toContain("Balance now: 60 points");
+
+    // And the database itself refuses a second purchase entry for one order.
+    const me = ((await (await c.get("/api/me")).json()) as any).user;
+    expect(() => db.transaction(() => addCredits(me.id, 1000, { kind: "purchase", orderId: order.id }))()).toThrow();
+    expect(((await (await c.get("/api/billing")).json()) as any).balance).toBe(60_000);
+  });
+
   test("ATM transfers show the account to pay to until the money arrives", async () => {
     const c = await signedUp("atm-buyer");
     const { order } = await buy(c, "m300");
@@ -385,6 +425,27 @@ describe("paying for transcription", () => {
     // Then the next one runs, told what is left.
     const second = await claimFor(two.id!);
     expect(second.credits.maxSec).toBeLessThan(5);
+  });
+
+  test("while a transcription runs, all it may spend is set aside, so a summary cannot spend it too", async () => {
+    const c = await signedUp("double-spender");
+    const admin = await adminClient();
+    const me = ((await (await c.get("/api/me")).json()) as any).user;
+    await admin.post(`/api/admin/users/${me.id}/credits`, { points: 2, note: "Test" });
+    // A recording said to be a moment long sets aside almost nothing while it waits...
+    const { id } = await upload(c, 0.001);
+    expect(((await (await c.get("/api/billing")).json()) as any)).toMatchObject({ held: 1, available: 1999 });
+    // ...but once a worker is told it may transcribe two minutes, those two minutes are set aside.
+    const job = await claimFor(id!);
+    expect(job.credits.maxSec).toBe(120);
+    expect(((await (await c.get("/api/billing")).json()) as any)).toMatchObject({ held: 2000, available: 0 });
+    // The real length is charged when it is done, and the rest comes back.
+    expect((await worker.call(`/jobs/${job.jobId}/complete`, { workerId: "gpu-billing", result: RESULT(30) })).status).toBe(200);
+    expect(((await (await c.get("/api/billing")).json()) as any)).toMatchObject({ balance: 1500, held: 0, available: 1500 });
+    // Nothing for nothing.
+    expect(transcriptionCost(0)).toBe(0);
+    expect(transcriptionCost(-5)).toBe(0);
+    expect(transcriptionCost(0.001)).toBe(1);
   });
 
   test("a failed transcription costs nothing", async () => {
