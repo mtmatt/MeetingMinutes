@@ -73,13 +73,30 @@ async function waitSummary(c: Client, id: string) {
 }
 
 describe("slides", () => {
+  test("a picture costs what current Claude models count for it, or what older ones did, whichever is more", () => {
+    // 28 x 28-pixel patches after fitting 2,576 px and 4,784 patches; older models width x height / 750 within 1,568 px and 1.15 MP.
+    expect(slideTokens(1280, 720)).toBe(1229); // patches: 46 x 26 = 1,196; older: 1,229
+    expect(slideTokens(1920, 1080)).toBe(2691); // 69 x 39
+    expect(slideTokens(2560, 1440)).toBe(4784); // 92 x 52, the limit
+    expect(slideTokens(3840, 2160)).toBeLessThanOrEqual(4784);
+    expect(slideTokens(3840, 2160)).toBeGreaterThan(4600);
+    expect(slideTokens(200, 200)).toBe(64);
+  });
+
+  test("a long turn is cut into lines of about a minute, each with its time", () => {
+    const { renderTranscript } = require("../src/services/summarizer") as typeof import("../src/services/summarizer");
+    const seg = (i: number, speaker: string) => ({ start_sec: i * 10, end_sec: i * 10 + 9, speaker, text: `第${i}句。` }) as never;
+    const lines = renderTranscript([...Array.from({ length: 15 }, (_, i) => seg(i, "A")), seg(15, "B")], new Map([["A", "王"], ["B", "林"]])).split("\n");
+    expect(lines.map((l) => l.slice(0, 13))).toEqual(["[00:00:00] 王:", "[00:01:00] 王:", "[00:02:00] 王:", "[00:02:30] 林:"]);
+    expect(lines[0]).toBe("[00:00:00] 王: 第0句。 第1句。 第2句。 第3句。 第4句。 第5句。");
+  });
+
   test("reads the size from a JPEG header and refuses other files", () => {
     expect(jpegSize(jpeg(1280, 720))).toEqual({ width: 1280, height: 720 });
     expect(jpegSize(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0, 0, 0, 0]))).toBeNull();
     expect(jpegSize(new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 4, 0, 0, 0, 0, 0, 0]))).toBeNull();
-    // About what Anthropic counts: 1280×720 is ~1229 tokens; a huge picture is scaled down first.
-    expect(slideTokens(1280, 720)).toBe(1229);
-    expect(slideTokens(4000, 3000)).toBeLessThanOrEqual(1534);
+    // A huge picture is scaled down first (see the token test above).
+    expect(slideTokens(4000, 3000)).toBeLessThanOrEqual(4784);
   });
 
   test("pictures are added while uploading, checked, stored once, listed in order, served and deleted", async () => {
@@ -166,6 +183,65 @@ describe("slides", () => {
     expect(plain.withSlides).toBe(false);
     expect(plain.slidesSent).toBeNull();
     expect(readFileSync(process.env.FAKE_ANTHROPIC_PROMPT_FILE!, "utf8")).not.toContain("<<image");
+  });
+
+  test("a meeting with as many slides as allowed and a transcript too long for the window: every request stays within it", async () => {
+    const { SLIDE_LIMITS } = await import("../src/services/slides");
+    const { estimateTokens } = await import("../src/services/localSummary");
+    const admin = await adminClient();
+    await admin.del("/api/admin/summarizer");
+    const current = ((await (await admin.get("/api/admin/summarizer")).json()) as any).settings;
+    // A small window, so the transcript is read in parts and each part gets only some of the slides.
+    const CTX = 32_768;
+    expect((await admin.req("PUT", "/api/admin/summarizer", { json: { ...current, provider: "api", api: { ...current.api, contextTokens: CTX } } })).status).toBe(200);
+    try {
+      const c = await memberClient("slides-many");
+      const id = await uploading(c);
+      // The browser sends at most 1280 px; the server takes pictures up to 2560 px.
+      for (let i = 0; i < SLIDE_LIMITS.perMeeting; i++) {
+        const big = i % 2 === 1;
+        expect((await sendSlide(c, id, i * 3, `many-key-${i}`, big ? jpeg(2560, 1440, 300) : jpeg(1280, 720, 200))).status).toBe(201);
+      }
+      expect((await sendSlide(c, id, 999, "many-key-over", jpeg(1280, 720, 200))).status).toBe(409);
+      expect((await c.post(`/api/meetings/${id}/upload/complete`)).status).toBe(200);
+      const job = await claim(id);
+      const segments = Array.from({ length: 900 }, (_, i) => ({
+        start: i,
+        end: i + 0.9,
+        speaker: "SPEAKER_00",
+        text: `第 ${i} 句：我們討論了投影片上的時程、預算與風險，以及下一步要怎麼分工與追蹤進度。`,
+      }));
+      const done = await worker.call(`/jobs/${job.jobId}/complete`, {
+        workerId: WORKER,
+        result: { durationSec: 900, language: "Chinese", hasVideo: true, hasPlayback: false, hasPeaks: false, speakers: ["SPEAKER_00"], segments },
+      });
+      expect(done.status).toBe(200);
+      const log = `${process.env.FAKE_ANTHROPIC_PROMPT_FILE!}.log`;
+      require("node:fs").writeFileSync(log, "");
+      expect((await c.post(`/api/meetings/${id}/summaries`, { templateId: null, prompt: "Write minutes.", outputLanguage: "zh-TW" })).status).toBe(201);
+      const s = await waitSummary(c, id);
+      expect(s.status).toBe("done");
+      const calls = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { images: number[]; chars: number; maxTokens: number });
+      // The pictures' base64 lengths tell them apart: the larger header padding is the 2560 px one.
+      const big = Math.ceil((jpeg(2560, 1440, 300).length * 4) / 3);
+      // Read in parts, then the notes merged: more than one request, the last without pictures.
+      expect(calls.length).toBeGreaterThan(2);
+      expect(calls[calls.length - 1]!.images).toHaveLength(0);
+      // At most 50 of the 300 go to one summary, and only some of those fit beside the parts.
+      expect(s.slidesSent).toBeGreaterThan(0);
+      expect(s.slidesSent).toBeLessThanOrEqual(SLIDE_LIMITS.perSummary);
+      expect(calls.reduce((n, x) => n + x.images.length, 0)).toBe(s.slidesSent);
+      // Each request within the window, counting pictures at what current Claude models charge for them
+      // (2560 x 1440: 92 x 52 patches of 28 px = 4,784 tokens; 1280 x 720: 46 x 26 = 1,196), text by the server's own estimate.
+      // A lecture (one speaker, no pause) still has a time every minute, so each part of it is
+      // shown the slides of its own stretch of the meeting, not only the first ones.
+      for (const x of calls.slice(0, -1)) expect(x.images.length).toBeGreaterThan(0);
+      const sizes = calls.map((x) => estimateTokens("字".repeat(Math.ceil(x.chars / 2))) + x.images.reduce((n, b) => n + (b >= big ? 4784 : 1196), 0) + x.maxTokens);
+      console.log(calls.map((x, i) => `${x.images.length} pictures, ${sizes[i]} tokens`).join("\n"));
+      for (const n of sizes) expect(n).toBeLessThanOrEqual(CTX);
+    } finally {
+      await admin.del("/api/admin/summarizer");
+    }
   });
 
   test("slides the model shows are linked to the stored slides; others and outside pictures are dropped", async () => {
