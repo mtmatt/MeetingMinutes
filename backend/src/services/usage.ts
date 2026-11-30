@@ -66,6 +66,15 @@ export interface UsageBucket {
   points: number;
 }
 
+interface RefinementRow {
+  meeting_id: string;
+  title: string;
+  created_by: string | null;
+  usage: string | null;
+  finished_at: number;
+  charged: number | null;
+}
+
 interface Group {
   key: string;
   count: number;
@@ -135,7 +144,9 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
            SELECT MIN(j.finished_at) AS t FROM jobs j JOIN meetings m ON m.id = j.meeting_id
              WHERE j.kind = 'transcribe' AND j.status = 'done' ${owner}
            UNION ALL
-           SELECT MIN(s.finished_at) FROM summaries s WHERE s.status = 'done' ${by})`,
+           SELECT MIN(s.finished_at) FROM summaries s WHERE s.status = 'done' ${by}
+           UNION ALL
+           SELECT MIN(s.finished_at) FROM refinements s WHERE s.status = 'done' ${by})`,
       )
       .get(params)?.t;
     from = startOfMonth(first ?? at);
@@ -153,6 +164,15 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
     .query<SummaryRow, Record<string, string | number>>(
       `SELECT s.meeting_id, m.title, s.created_by, s.template_name, s.model, s.usage, s.finished_at, s.charged
          FROM summaries s JOIN meetings m ON m.id = s.meeting_id
+        WHERE s.status = 'done' AND s.finished_at >= $from ${by}
+        ORDER BY s.finished_at`,
+    )
+    .all({ ...params, from });
+  // AI corrections of transcripts, paid at the summary rates.
+  const refinements = db
+    .query<RefinementRow, Record<string, string | number>>(
+      `SELECT s.meeting_id, m.title, s.created_by, s.usage, s.finished_at, s.charged
+         FROM refinements s JOIN meetings m ON m.id = s.meeting_id
         WHERE s.status = 'done' AND s.finished_at >= $from ${by}
         ORDER BY s.finished_at`,
     )
@@ -189,6 +209,9 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
     unknownTokens: 0,
     pointsTranscription: 0,
     pointsSummary: 0,
+    /** AI corrections of transcripts (their tokens are not in the token totals, which are the summaries'). */
+    refinements: refinements.length,
+    pointsRefine: 0,
     /** Work that was not charged, counted at the current rates instead. */
     estimatedItems: 0,
     failedTranscriptions: failed.jobs,
@@ -273,6 +296,17 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
     const p = person(s.created_by);
     p.summaries += 1;
     p.points += pts;
+  }
+
+  for (const r of refinements) {
+    const u = parseJson<{ input?: number; output?: number } | null>(r.usage, null);
+    if (r.charged == null) totals.estimatedItems += 1;
+    const pts = r.charged ?? (u ? summaryCost(u.input ?? 0, u.output ?? 0, r0) : 0);
+    totals.pointsRefine += pts;
+    const b = bucket(r.finished_at);
+    if (b) b.points += pts;
+    meeting(r.meeting_id, r.title).points += pts;
+    person(r.created_by).points += pts;
   }
 
   const sortTokens = (map: Map<string, Group & { input: number; output: number }>) =>

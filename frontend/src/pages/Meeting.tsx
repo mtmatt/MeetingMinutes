@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  Coins,
   Download,
   FileAudio,
   FileVideo,
@@ -18,7 +19,7 @@ import {
   Video,
   Wand2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ApiError, api, mediaUrl } from "../api/client";
 import type { MeetingDetail } from "../api/types";
@@ -32,7 +33,7 @@ import { useToast } from "../components/Toast";
 import { Transcript } from "../components/Transcript";
 import { useI18n, type TKey } from "../i18n";
 import { PAGE_DATA_FRESH_MS } from "../lib/prefetch";
-import { bytes, dateLong, dateTime, duration, monthDay } from "../lib/format";
+import { bytes, dateLong, dateTime, duration, monthDay, pointsText } from "../lib/format";
 import { setPageContext } from "../lib/pageContext";
 import { PlayerProvider, usePlayer, usePlayerShortcuts } from "../lib/player";
 import { useAuth } from "../lib/auth";
@@ -215,6 +216,43 @@ function VideoPane() {
   );
 }
 
+/**
+ * The summary column scrolls on its own and sticks below the masthead. Before
+ * the page has scrolled that far it starts lower down, so a height worked out
+ * for its stuck position would run under the player bar: scrolling the summary
+ * to its end would then hide its last lines, and its header would already be
+ * gone. Its height follows where it actually starts instead (in --col-top), so
+ * it always ends just above the player.
+ */
+function useColumnFits(ref: RefObject<HTMLElement | null>, shown: boolean) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const stuck = parseFloat(getComputedStyle(el).top) || 0;
+      const top = Math.max(stuck, Math.round(el.getBoundingClientRect().top));
+      el.style.setProperty("--col-top", `${top}px`);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    // Notices above the columns come and go (a correction finishing, say).
+    const ro = new ResizeObserver(schedule);
+    ro.observe(document.body);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      ro.disconnect();
+    };
+  }, [ref, shown]);
+}
+
 function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
   const { t, tMaybe, locale } = useI18n();
   const navigate = useNavigate();
@@ -269,6 +307,10 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
   const [retranscribing, setRetranscribing] = useState(false);
   const retranscribe = async () => setRetranscribing(true);
 
+  const summaryColRef = useRef<HTMLElement>(null);
+  // The columns appear once the transcript is ready (perhaps while the page is open).
+  useColumnFits(summaryColRef, meeting.status === "ready");
+
   // AI correction of the transcript (a hosted model, from the meeting's topic).
   const { refine: refineInfo } = useAuth();
   const refinement = meeting.refinement ?? null;
@@ -283,6 +325,35 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
       toast.error(e);
     }
   };
+  // Checking the corrections one by one (the transcript shows each change and its two choices).
+  const [reviewing, setReviewing] = useState(false);
+  useEffect(() => {
+    if (corrected === 0 || refining) setReviewing(false);
+  }, [corrected, refining]);
+  const startReview = () => {
+    setReviewing(true);
+    // Narrow screens show one column at a time: the corrections are in the transcript.
+    setTab("transcript");
+    // The first corrected sentence, brought into view with its choices focused.
+    requestAnimationFrame(() => {
+      const first = meeting.segments.find((s) => s.original != null);
+      const el = first ? document.querySelector<HTMLElement>(`.transcript [data-seg="${first.id}"]`) : null;
+      if (!el) return;
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      el.querySelector<HTMLButtonElement>(".refine-accept")?.focus({ preventScroll: true });
+    });
+  };
+  const acceptAll = async () => {
+    if (!(await confirm({ title: t("refine.acceptAllTitle", { n: corrected }), body: t("refine.acceptAllBody"), confirmLabel: t("refine.acceptAll") }))) return;
+    try {
+      const r = await api.reviewRefine(meeting.id, { action: "accept", all: true });
+      qc.setQueryData(["meeting", meeting.id], { meeting: r.meeting });
+      toast.show(t("refine.acceptedAll", { n: r.decided }));
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+  const refineCost = refinement?.charged != null && refinement.charged > 0 ? pointsText(refinement.charged, locale) : null;
   const undoRefine = async () => {
     if (!(await confirm({ title: t("refine.undoTitle"), body: t("refine.undoBody", { n: corrected }), confirmLabel: t("refine.undo") }))) return;
     try {
@@ -338,6 +409,19 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
                   {meeting.media.hasVideo ? <FileVideo /> : <FileAudio />} {bytes(meeting.media.size)}
                   {meeting.media.deletesAt != null && <> · {t("retention.metaKeptUntil", { date: monthDay(meeting.media.deletesAt, locale) })}</>}
                 </span>
+              )}
+              {meeting.points != null && meeting.points.total > 0 && (
+                <Link
+                  to="/billing"
+                  className="faint meeting-points"
+                  title={t("meeting.pointsBreakdown", {
+                    transcription: pointsText(meeting.points.transcription, locale),
+                    summaries: pointsText(meeting.points.summaries, locale),
+                    refinements: pointsText(meeting.points.refinements, locale),
+                  })}
+                >
+                  <Coins /> {t("meeting.pointsUsed", { points: pointsText(meeting.points.total, locale) })}
+                </Link>
               )}
               <MeetingStatus m={meeting} />
             </div>
@@ -515,13 +599,30 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
             </div>
           )}
           {!refining && refinement?.status === "done" && corrected > 0 && (
-            <div className="callout refine-note" role="note">
+            <div className={`callout refine-note ${reviewing ? "is-reviewing" : ""}`} role="note">
               <Wand2 />
-              <div>
-                {t("refine.doneNote", { n: corrected })}{" "}
-                <button type="button" className="link-btn" onClick={() => void undoRefine()}>
-                  {t("refine.undo")}
-                </button>
+              <div className="refine-note-body">
+                <p>
+                  {reviewing ? t("refine.reviewNote", { n: corrected }) : t("refine.doneNote", { n: corrected })}
+                  {refineCost && !reviewing && t("refine.cost", { points: refineCost })}
+                </p>
+                <div className="refine-note-actions">
+                  {reviewing ? (
+                    <button type="button" className="btn btn-sm" onClick={() => setReviewing(false)}>
+                      {t("refine.reviewStop")}
+                    </button>
+                  ) : (
+                    <button type="button" className="btn btn-sm btn-ink" onClick={startReview}>
+                      {t("refine.review")}
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void acceptAll()}>
+                    <Check /> {t("refine.acceptAll")}
+                  </button>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void undoRefine()}>
+                    <Undo2 /> {t("refine.undoAll")}
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -537,9 +638,9 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
           <div className="meeting-grid" data-tab={tab}>
             <section className="meeting-col transcript-col">
               {videoMode && <VideoPane />}
-              <Transcript meeting={meeting} />
+              <Transcript meeting={meeting} reviewing={reviewing} />
             </section>
-            <aside className="meeting-col summary-col">
+            <aside className="meeting-col summary-col" ref={summaryColRef}>
               <SummaryPanel meeting={meeting} selection={summarySelection} />
             </aside>
           </div>

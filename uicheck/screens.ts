@@ -112,6 +112,16 @@ export const SCREENS: Screen[] = [
       await page.locator("[role=dialog]").waitFor();
     },
   },
+  {
+    id: "meeting-refine-review",
+    as: "member",
+    path: (_, a) => `/m/${a.meetings.ready}`,
+    ready: ".refine-note",
+    act: async (page, v) => {
+      await page.locator(".refine-note button", { hasText: t(v, "refine.review") }).click();
+      await page.locator(".seg.reviewing .refine-accept").first().waitFor();
+    },
+  },
   { id: "meeting-processing", as: "member", path: (_, a) => `/m/${a.meetings.processing}`, ready: ".pipeline" },
   { id: "meeting-failed", as: "member", path: (_, a) => `/m/${a.meetings.failed}`, ready: "main" },
   { id: "meeting-media-deleted", as: "member", path: (_, a) => `/m/${a.meetings.deleted}`, ready: "main" },
