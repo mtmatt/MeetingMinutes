@@ -544,4 +544,7 @@ export const migrations: string[] = [
     PRIMARY KEY (minute, route)
   );
   `,
+  // 23: an order adds its points once: applyResult already makes sure of it in its transaction;
+  // the database refuses a second purchase entry for the same order as well.
+  `CREATE UNIQUE INDEX credit_ledger_order ON credit_ledger(order_id) WHERE order_id IS NOT NULL;`,
 ];

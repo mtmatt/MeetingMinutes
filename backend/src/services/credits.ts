@@ -41,9 +41,9 @@ export function rates(): Rates {
   return billingSettings().rates;
 }
 
-/** Thousandths of a point for `seconds` of recording (at least 1 when it is charged at all). */
+/** Thousandths of a point for `seconds` of recording (at least 1 when it is charged at all; none for none). */
 export function transcriptionCost(seconds: number, r: Rates = rates()): number {
-  if (r.perMinute <= 0) return 0;
+  if (r.perMinute <= 0 || !(seconds > 0)) return 0;
   return Math.max(1, Math.ceil((seconds / 60) * r.perMinute * MILLI - 1e-6));
 }
 
@@ -138,6 +138,17 @@ export function summaryHold(user: UserRow, estimatedInputTokens: number): number
   const r = rates();
   if (r.perKInput <= 0 && r.perKOutput <= 0) return null;
   const needed = summaryEstimate(estimatedInputTokens, r);
+  const available = availableCredits(user.id);
+  if (available < needed) throw new CreditsError(available, needed);
+  return needed;
+}
+
+/** The same for work whose tokens are estimated as they are (an AI correction): read and written. */
+export function tokensHold(user: UserRow, inputTokens: number, outputTokens: number): number | null {
+  if (user.billing !== "prepaid") return null;
+  const r = rates();
+  if (r.perKInput <= 0 && r.perKOutput <= 0) return null;
+  const needed = summaryCost(Math.ceil(inputTokens * 1.25), outputTokens, r);
   const available = availableCredits(user.id);
   if (available < needed) throw new CreditsError(available, needed);
   return needed;
@@ -268,6 +279,7 @@ export function chargeRefinement(userId: string, meeting: { id: string; title: s
   if (!prepaid(userId)) return null;
   const cost = summaryCost(inputTokens, outputTokens);
   if (cost <= 0) return null;
-  addCredits(userId, -cost, { kind: "summary", meetingId: meeting.id, title: `${meeting.title} · 逐字稿修正`, quantity: { input: inputTokens, output: outputTokens } });
+  // Kept with the summaries in the ledger (the same rates); "refine" in the quantity tells them apart.
+  addCredits(userId, -cost, { kind: "summary", meetingId: meeting.id, title: `${meeting.title} · 逐字稿修正`, quantity: { input: inputTokens, output: outputTokens, refine: 1 } });
   return cost;
 }

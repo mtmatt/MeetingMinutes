@@ -65,6 +65,8 @@ export const summaryRequestSchema = z.object({
 
 /** Queued or running summaries one person may have at once (they share the API quota or the local GPU). */
 const MAX_ACTIVE_SUMMARIES = 3;
+/** The same for AI corrections of transcripts. */
+const MAX_ACTIVE_REFINEMENTS = 2;
 
 function owned(c: { get(k: "user"): { id: string } }, id: string): MeetingRow {
   const m = getOwnedMeeting(id, c.get("user").id);
@@ -405,6 +407,13 @@ meetingRoutes.post("/:id/refine", (c) => {
   if (!refineAvailable()) httpError(409, "Transcript correction is not available on this site.", "refine_unavailable");
   if (m.status !== "ready") httpError(409, "The transcript is not ready yet.", "not_ready");
   if (activeRefinement(m.id)) httpError(409, "The transcript is already being corrected.", "refine_running");
+  const active =
+    db
+      .query<{ n: number }, { u: string }>("SELECT COUNT(*) AS n FROM refinements WHERE created_by = $u AND status IN ('queued', 'running')")
+      .get({ u: c.get("user").id })?.n ?? 0;
+  if (active >= MAX_ACTIVE_REFINEMENTS) {
+    httpError(429, `You already have ${active} transcripts being corrected. Wait for one to finish.`, "too_many_refinements");
+  }
   try {
     enqueueRefinement(m, c.get("user"));
   } catch (e) {

@@ -29,9 +29,13 @@ const orderLimiter = new RateLimiter(20, 60 * 60 * 1000);
 /** Asking ECPay about an order, per person. */
 const queryLimiter = new RateLimiter(30, 60 * 60 * 1000);
 
-/** Minutes are on sale. (ECPay must be able to reach the site: the admin page says so when PUBLIC_URL is not set.) */
+/**
+ * Points are on sale. With the real shop, only once PUBLIC_URL is an https
+ * address: the addresses ECPay posts results to are then never taken from a
+ * request (its Host header, or plain http behind a proxy). The admin page says so.
+ */
 export function billingOpen(): boolean {
-  return billingSettings().enabled;
+  return billingSettings().enabled && (config.ecpay.mode !== "production" || config.publicUrl.startsWith("https://"));
 }
 
 export const billingRoutes = new Hono<AppEnv>();
@@ -68,7 +72,7 @@ billingRoutes.get("/", (c) => {
 /** Start buying a package: the order, and the signed form the browser posts to ECPay. */
 billingRoutes.post("/orders", async (c) => {
   const user = c.get("user");
-  if (!billingOpen()) httpError(409, "Minutes are not on sale on this site.", "billing_closed");
+  if (!billingOpen()) httpError(409, "Points are not on sale on this site.", "billing_closed");
   if (user.billing !== "prepaid") httpError(409, "This account is not charged for transcription.", "not_prepaid");
   const input = await body(
     c,
@@ -163,5 +167,6 @@ ecpayRoutes.post("/result", async (c) => {
   const fields = await signedForm(c);
   const id = fields?.MerchantTradeNo;
   if (fields) applyResult(fields, "result", siteBase(c.req.url));
+  else console.warn(`[ecpay] a browser came back from ECPay with a result whose signature did not check out (${c.get("clientIp")})`);
   return c.redirect(id && /^\w{4,20}$/.test(id) ? `/billing?order=${encodeURIComponent(id)}` : "/billing", 303);
 });

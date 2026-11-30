@@ -35,8 +35,13 @@ export const EVENT_KINDS = {
   probe: { severity: "warn", points: 2 },
   /** A worker API call with a wrong token. */
   worker_auth: { severity: "warn", points: 2 },
-  /** A payment notification whose signature does not check out: someone trying to fake a payment. */
-  payment_signature: { severity: "high", points: 10 },
+  /**
+   * A payment notification whose signature does not check out: someone trying to fake a payment,
+   * or the shop's keys out of step with ECPay's. An alert, but not counted towards blocking: a forged
+   * one adds nothing anyway, and blocking would shut ECPay's own servers out while the keys are wrong
+   * (its retries come from the same few addresses) and for an hour after they are put right.
+   */
+  payment_signature: { severity: "high", points: 0 },
   /** A request naming another host (the bare IP address): mostly internet-wide scanning. */
   wrong_host: { severity: "info", points: 0 },
   /** A request from a blocked address. */
@@ -291,8 +296,8 @@ function react(kind: EventKind, ip: string, username: string, input: EventInput)
     alert(`payment:${ip}`, {
       subject: `Forged payment notification from ${ip}`,
       zh: `收到偽造的付款通知（${ip}）`,
-      body: `A payment notification from ${ip} did not carry ECPay's signature and was refused. No minutes were added. ${input.detail ?? ""}`,
-      bodyZh: `來自 ${ip} 的付款通知沒有綠界的有效簽章，已拒絕，沒有加值任何分鐘數。${input.detail ?? ""}`,
+      body: `A payment notification from ${ip} did not carry ECPay's signature and was refused. No points were added. If this comes from ECPay itself, check ECPAY_HASH_KEY and ECPAY_HASH_IV. ${input.detail ?? ""}`,
+      bodyZh: `來自 ${ip} 的付款通知沒有綠界的有效簽章，已拒絕，沒有加值任何點數。如果來源是綠界本身，請檢查 ECPAY_HASH_KEY 與 ECPAY_HASH_IV。${input.detail ?? ""}`,
     });
   }
   if (kind === "account" && input.detail?.startsWith("admin granted")) {

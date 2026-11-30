@@ -161,20 +161,41 @@ export function receiptMail(
   balancePoints: number,
   link: string,
 ): Mail {
+  // To a tenth of a point, rounded down, as the site shows it.
+  const balance = (Math.floor(balancePoints * 10 + 1e-6) / 10).toLocaleString(locale === "en" ? "en-US" : "zh-TW");
+  const method = paymentMethodName(order.method, locale);
   if (locale === "en") {
     return {
       to,
       links: [link],
       subject: `${SITE}: payment received (${order.points} points)`,
-      text: `Thank you. Your payment was received.\n\nOrder: ${order.id}\nAmount: NT$${order.amount}\nAdded: ${order.points} points\nBalance now: ${balancePoints} points\n\nYour purchases and usage: ${link}`,
+      text: `Thank you. Your payment was received.\n\nOrder: ${order.id}\nAmount: NT$${order.amount}${method ? `\nPaid by: ${method}` : ""}\nAdded: ${order.points} points\nBalance now: ${balance} points\n\nYour purchases and usage: ${link}`,
     };
   }
   return {
     to,
     links: [link],
     subject: `${SITE}：付款完成（${order.points} 點）`,
-    text: `感謝購買，款項已收到。\n\n訂單編號：${order.id}\n金額：新台幣 ${order.amount} 元\n加值：${order.points} 點\n目前餘額：${balancePoints} 點\n\n購買與使用紀錄：${link}`,
+    text: `感謝購買，款項已收到。\n\n訂單編號：${order.id}\n金額：新台幣 ${order.amount} 元${method ? `\n付款方式：${method}` : ""}\n加值：${order.points} 點\n目前餘額：${balance} 點\n\n購買與使用紀錄：${link}`,
   };
+}
+
+/** ECPay's PaymentType ("Credit_CreditCard", "ATM_TAISHIN", "CVS_CVS") in words; null when there is none. */
+function paymentMethodName(type: string | null, locale: MailLocale): string | null {
+  if (!type) return null;
+  const kind = type.split("_")[0]!;
+  const names: Record<string, [string, string]> = {
+    Credit: ["credit card", "信用卡"],
+    ATM: ["ATM transfer", "ATM 轉帳"],
+    WebATM: ["WebATM", "網路 ATM"],
+    CVS: ["convenience-store code", "超商代碼"],
+    BARCODE: ["convenience-store barcode", "超商條碼"],
+    ApplePay: ["Apple Pay", "Apple Pay"],
+    TWQR: ["TWQR", "台灣 Pay（TWQR）"],
+    BNPL: ["buy now, pay later", "無卡分期"],
+  };
+  const n = names[kind];
+  return n ? n[locale === "en" ? 0 : 1] : type;
 }
 
 export function testMail(to: string, locale: MailLocale): Mail {

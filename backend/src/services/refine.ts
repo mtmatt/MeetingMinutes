@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db, now } from "../db";
 import { newId, parseJson } from "../lib/util";
 import type { MeetingRow, RefinementRow, SegmentRow, SpeakerRow, SummaryRequest, TranscribeOptions, UserRow } from "../types";
-import { chargeRefinement, CreditsError, summaryHold } from "./credits";
+import { chargeRefinement, CreditsError, tokensHold } from "./credits";
 import { publish } from "./events";
 import { estimateTokens } from "./localSummary";
 import { DEFAULT_OPTIONS, enqueueAutoSummary, getMeeting, touchMeeting } from "./meetings";
@@ -104,10 +104,24 @@ export function activeRefinement(meetingId: string): RefinementRow | null {
     .get({ m: meetingId });
 }
 
-/** Tokens a correction is expected to read: the transcript about twice (the reading, then the parts with their context). */
-export function refineInputTokens(meetingId: string): number {
-  const chars = db.query<{ n: number | null }, { m: string }>("SELECT SUM(LENGTH(text)) AS n FROM segments WHERE meeting_id = $m").get({ m: meetingId })?.n ?? 0;
-  return estimateTokens("x".repeat(Math.min(chars, READ_CHARS))) * 2 + 2000;
+/**
+ * Tokens a correction is expected to read and write, on the high side, from the
+ * transcript as the model is sent it: read once whole (with the summary, up to
+ * 8,000 characters), then again in parts, each with the instructions and brief
+ * and a few sentences of context; each request also thinks and answers.
+ */
+export function refineTokens(meetingId: string): { input: number; output: number } {
+  const segments = db
+    .query<{ id: number; speaker: string | null; text: string }, { m: string }>("SELECT id, speaker, text FROM segments WHERE meeting_id = $m ORDER BY idx")
+    .all({ m: meetingId });
+  const transcript = estimateTokens(textOf(segments.map((s) => ({ id: s.id, speaker: s.speaker ?? "?", text: s.text }))).slice(0, READ_CHARS));
+  const chars = segments.reduce((n, s) => n + s.text.length, 0);
+  const parts = Math.max(1, Math.ceil(segments.length / CHUNK_SEGMENTS), Math.ceil(chars / CHUNK_CHARS));
+  const perPart = estimateTokens(SYSTEM) + 1500 + 400; // instructions, brief (up to 60 terms), context and request
+  return {
+    input: transcript + 10_000 + transcript + parts * perPart,
+    output: 4000 + parts * 3000,
+  };
 }
 
 /**
@@ -117,7 +131,8 @@ export function refineInputTokens(meetingId: string): number {
  * transcript as it is).
  */
 export function enqueueRefinement(m: MeetingRow, user: UserRow, thenSummary: SummaryRequest | null = null): RefinementRow {
-  const hold = summaryHold(user, refineInputTokens(m.id));
+  const t = refineTokens(m.id);
+  const hold = tokensHold(user, t.input, t.output);
   const id = newId(12);
   db.query(
     `INSERT INTO refinements (id, meeting_id, created_by, status, hold, then_summary, created_at)
@@ -356,7 +371,8 @@ async function execute(r: RefinementRow) {
             },
           ],
         });
-        usage.input += res.usage.input_tokens + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
+        // Paid as Anthropic prices them: the cached brief read at a tenth, written at a quarter more.
+        usage.input += Math.ceil(res.usage.input_tokens + (res.usage.cache_read_input_tokens ?? 0) * 0.1 + (res.usage.cache_creation_input_tokens ?? 0) * 1.25);
         usage.output += res.usage.output_tokens;
         const allowed = new Map(part.map((s) => [s.id, s.text]));
         for (const f of res.parsed_output?.fixes ?? []) {
@@ -374,6 +390,9 @@ async function execute(r: RefinementRow) {
     const secrets = providerKeyValues();
     let changed = 0;
     db.transaction(() => {
+      // Still wanted: a meeting deleted meanwhile took its correction with it, and is neither changed nor charged.
+      const live = db.query("SELECT 1 FROM refinements WHERE id = $id AND status = 'running'").get({ id: r.id });
+      if (!live) return;
       const apply = db.query(
         `UPDATE segments SET original_text = COALESCE(original_text, text), text = $text
          WHERE id = $id AND meeting_id = $m AND edited = 0 AND text = $was`,
@@ -385,10 +404,11 @@ async function execute(r: RefinementRow) {
         if (text === was) continue;
         changed += apply.run({ id, m: m.id, text, was }).changes;
       }
-      const cost = r.created_by ? chargeRefinement(r.created_by, m, usage.input, usage.output) : null;
+      // Charged only when points were set aside for it (as for summaries): not for work queued while it was free.
+      const cost = r.created_by && r.hold != null ? chargeRefinement(r.created_by, m, usage.input, usage.output) : null;
       db.query(
         `UPDATE refinements SET status = 'done', error = NULL, model = $model, usage = $usage, topic = $topic, changed = $changed, charged = $charged, finished_at = $t
-         WHERE id = $id`,
+         WHERE id = $id AND status = 'running'`,
       ).run({ id: r.id, model: settings.model, usage: JSON.stringify(usage), topic: context.topic, changed, charged: cost, t: now() });
     })();
   } catch (e) {

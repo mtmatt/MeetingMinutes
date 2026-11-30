@@ -63,7 +63,14 @@ export function AdminBilling() {
     setBusy(true);
     try {
       // Ids follow the points, so each package keeps one name in the orders.
-      const packages = form.packages.map((p, i, all) => (p.id ? p : { ...p, id: packageId(p.points, all.map((x) => x.id)) }));
+      // Taken ids grow as new ones are given, so two new packages of the same points get different ones.
+      const taken = form.packages.map((x) => x.id).filter(Boolean);
+      const packages = form.packages.map((p) => {
+        if (p.id) return p;
+        const id = packageId(p.points, taken);
+        taken.push(id);
+        return { ...p, id };
+      });
       const next = await api.adminSaveBilling({ ...form, packages });
       qc.setQueryData(["admin", "billing"], { ...data, ...next });
       setForm(next.settings);
@@ -102,7 +109,7 @@ export function AdminBilling() {
             </div>
           </div>
         )}
-        {!data.ecpay.publicUrl && (
+        {!data.ecpay.publicUrl?.startsWith("https://") && (
           <div className="sales-status-row">
             <AlertTriangle className="warn-icon" />
             <div>

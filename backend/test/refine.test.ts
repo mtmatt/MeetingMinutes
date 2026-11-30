@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { db } from "../src/db";
-import { acceptableFix, applyReplacement, editDistance, setRefineClientForTests } from "../src/services/refine";
+import { acceptableFix, applyReplacement, editDistance, refineTokens, setRefineClientForTests } from "../src/services/refine";
 import { adminClient, memberClient, waitFor, worker, type Client } from "./helpers";
 
 let n = 0;
@@ -245,6 +245,45 @@ describe("correcting a transcript with a hosted model", () => {
     expect(u.totals.refinements).toBe(2);
     expect(u.totals.pointsRefine).toBeGreaterThanOrEqual(400);
     expect(u.top.find((m: any) => m.id === id).points).toBe(u.totals.pointsRefine + 1500);
+  });
+
+  test("what is set aside follows the transcript as sent: Chinese is about a token a character", async () => {
+    const c = await memberClient("refine-estimate");
+    const id = await meeting(c, Array.from({ length: 120 }, () => "我們這次改用瑞克特來重寫前端，後端的A屁愛下週凍結。".repeat(4)));
+    const chars = 120 * 27 * 4;
+    const t = refineTokens(id);
+    // Read whole, then again in parts: at least twice the characters.
+    expect(t.input).toBeGreaterThan(chars * 2);
+    // Each part may think and answer.
+    expect(t.output).toBeGreaterThan(4000 + 2 * 3000);
+  });
+
+  test("at most two at once per person; a deleted meeting, or one queued while free, is not charged", async () => {
+    await setRefine(true);
+    const c = await memberClient("refine-limits");
+    const me = ((await (await c.get("/api/me")).json()) as any).user.id as string;
+    const ids = [await meeting(c, ["我們改用瑞克特。"]), await meeting(c, ["後端的A屁愛。"]), await meeting(c, ["瑞克特。"])];
+    expect((await c.post(`/api/meetings/${ids[0]}/refine`)).status).toBe(200);
+    expect((await c.post(`/api/meetings/${ids[1]}/refine`)).status).toBe(200);
+    const third = await c.post(`/api/meetings/${ids[2]}/refine`);
+    expect(third.status).toBe(429);
+    expect(((await third.json()) as any).code).toBe("too_many_refinements");
+    await waitFor(async () => (await detail(c, ids[1]!)).refinement?.status === "done");
+
+    // Queued while the account was free, finished after it became prepaid: nothing was set aside, nothing is charged.
+    expect((await c.post(`/api/meetings/${ids[2]}/refine`)).status).toBe(200);
+    db.query("UPDATE users SET billing = 'prepaid', credits = 100000 WHERE id = $id").run({ id: me });
+    await waitFor(async () => (await detail(c, ids[2]!)).refinement?.status === "done");
+    expect((await detail(c, ids[2]!)).refinement.charged).toBeNull();
+
+    // Prepaid now: a correction whose meeting is deleted while it runs neither changes nor charges anything.
+    const gone = await meeting(c, ["我們改用瑞克特。"]);
+    expect((await c.post(`/api/meetings/${gone}/refine`)).status).toBe(200);
+    expect((await c.del(`/api/meetings/${gone}`)).status).toBe(200);
+    await Bun.sleep(400);
+    const charged = db.query<{ n: number }, { u: string; m: string }>("SELECT COUNT(*) AS n FROM credit_ledger WHERE user_id = $u AND meeting_id = $m").get({ u: me, m: gone })!.n;
+    expect(charged).toBe(0);
+    expect(db.query<{ credits: number }, { id: string }>("SELECT credits FROM users WHERE id = $id").get({ id: me })!.credits).toBe(100000);
   });
 
   test("the automatic summary waits for the corrected transcript", async () => {
