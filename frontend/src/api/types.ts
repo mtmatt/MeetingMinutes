@@ -640,7 +640,9 @@ export interface LedgerEntry {
   delta: number;
   balance: number;
   kind: "purchase" | "transcription" | "summary" | "adjust";
+  /** Null when there is no meeting, or it has been deleted (meetingDeleted). */
   meetingId: string | null;
+  meetingDeleted: boolean;
   title: string | null;
   /** Transcription: {sec}; summary: {input, output} tokens. */
   quantity: { sec?: number; input?: number; output?: number } | null;
@@ -770,7 +772,7 @@ export interface UsageReport {
   templates: UsageTokenGroup[];
   models: UsageTokenGroup[];
   /** Another person's report (an administrator's view): no id or title. */
-  top: { id: string | null; title: string | null; sec: number; transcriptions: number; summaries: number; points: number }[];
+  top: { id: string | null; title: string | null; deleted: boolean; sec: number; transcriptions: number; summaries: number; points: number }[];
   library: { meetings: number; bytes: number; sec: number };
   byUser:
     | { id: string | null; username: string | null; displayName: string | null; billing: string | null; sec: number; transcriptions: number; summaries: number; points: number }[]

@@ -30,6 +30,7 @@ import { scheduleWakeCheck } from "./workerWake";
 import { mediaRetention } from "./mediaRetention";
 import { listSlides, removeSlides, slidePublic } from "./slides";
 import { enqueueCompactions } from "./mediaCompaction";
+import { archiveUsage } from "./usage";
 import { activeRefinement, enqueueRefinementAfterTranscription, latestRefinement, refineAvailable } from "./refine";
 import { LOCAL_PROFILE, effectiveSettings, fallbackDelaySec } from "./workerProfiles";
 
@@ -345,7 +346,10 @@ export async function deleteMeeting(m: MeetingRow) {
     m: m.id,
     t: now(),
   });
-  db.query("DELETE FROM meetings WHERE id = $id").run({ id: m.id });
+  db.transaction(() => {
+    archiveUsage(m.id);
+    db.query("DELETE FROM meetings WHERE id = $id").run({ id: m.id });
+  })();
   await rm(meetingDir(m.id), { recursive: true, force: true });
   await removeSlides(m.id);
   publish(m.owner_id, { type: "meeting.deleted", meetingId: m.id });
