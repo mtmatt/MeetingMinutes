@@ -1108,6 +1108,11 @@
   text-decoration-thickness: 1.5px;
   text-underline-offset: 6px;
 }
+/* While checking, the struck-out and marked words show the change instead. */
+[data-ui="next"] .seg.refined.reviewing,
+[data-ui="next"] .block-text:has(.seg + .seg) .seg.refined.reviewing.active {
+  text-decoration: none;
+}
 
 /* Like the speaker notice: clear of the head's hairline. */
 [data-ui="next"] .meeting > .retention-note,

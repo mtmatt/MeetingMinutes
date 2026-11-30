@@ -55,6 +55,8 @@ export interface Refinement {
   error: string | null;
   /** Sentences it changed. */
   changed: number | null;
+  /** Points (thousandths) a prepaid account paid for it; null when nothing was charged (absent from older servers). */
+  charged?: number | null;
   createdAt: number;
   finishedAt: number | null;
 }
@@ -236,6 +238,8 @@ export interface Summary {
   error: string | null;
   model: string | null;
   usage: Record<string, number> | null;
+  /** Points (thousandths) a prepaid account paid for it; null when nothing was charged (absent from older servers). */
+  charged?: number | null;
   /** Which kind of model wrote it; null while queued. */
   provider: SummaryProvider | null;
   /** Speaker key → the name this summary uses; null until it is written. */
@@ -260,6 +264,8 @@ export interface MeetingDetail extends MeetingSummary {
   refinement?: Refinement | null;
   /** What was on screen, in order (absent from older servers). */
   slides?: Slide[];
+  /** Points (thousandths) paid for this meeting; null when nothing was charged (absent from older servers). */
+  points?: { transcription: number; summaries: number; refinements: number; total: number } | null;
 }
 
 /** A named list of terms (names, products, acronyms) that help speech recognition. */
@@ -749,6 +755,9 @@ export interface UsageReport {
     unknownTokens: number;
     pointsTranscription: number;
     pointsSummary: number;
+    /** AI corrections of transcripts (absent from older servers). */
+    refinements?: number;
+    pointsRefine?: number;
     failedTranscriptions: number;
     failedSummaries: number;
     /** Work that was not charged, counted at the current rates. */

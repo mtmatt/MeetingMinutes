@@ -300,11 +300,11 @@
   scrollbar-gutter: stable;
   position: sticky;
   top: var(--masthead-h);
-  max-height: calc(100dvh - var(--masthead-h) - var(--player-h));
+  /* --col-top: where the column starts on screen (set by the meeting page as the page
+     scrolls), so that before it has stuck it still ends above the player. */
+  max-height: max(240px, calc(100dvh - var(--col-top, var(--masthead-h)) - var(--player-h)));
   overflow-y: auto;
-  /* Not "contain": before the page has scrolled, the column has not stuck yet and its
-     end lies under the player; scrolling past the column's end then moves the page,
-     the column sticks, and its last lines come out from under the player. */
+  /* Scrolling past the column's end moves the page on. */
   overscroll-behavior: auto;
   /* The last line (the prompt used, the token counts) clear of the player. */
   padding-bottom: 24px;
@@ -1094,6 +1094,7 @@
 }
 .summary-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
@@ -1104,6 +1105,7 @@
 }
 .summary-prompt-toggle {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 4px;
   border: 0;
@@ -1537,10 +1539,105 @@
 }
 .refine-note {
   margin: 0 0 16px;
-  align-items: center;
+  align-items: flex-start;
 }
 .refine-note .link-btn {
   margin-left: 4px;
+}
+.refine-note-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.refine-note-body p {
+  margin: 0;
+}
+.refine-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.refine-note.is-reviewing {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--rule));
+}
+
+/* Checking corrections: what was heard struck out, the AI's words marked, then the two choices. */
+.seg.refined.reviewing {
+  text-decoration: none;
+}
+.seg.reviewing del {
+  color: var(--ink-3);
+  text-decoration: line-through 1.5px color-mix(in srgb, var(--danger) 70%, transparent);
+  background: color-mix(in srgb, var(--danger-soft) 70%, transparent);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.seg.reviewing ins {
+  color: var(--ink);
+  text-decoration: none;
+  background: var(--ok-soft);
+  box-shadow: inset 0 -1.5px 0 color-mix(in srgb, var(--ok) 60%, transparent);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.refine-actions {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 4px;
+  vertical-align: -6px;
+  white-space: nowrap;
+}
+.refine-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.refine-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.refine-btn:hover {
+  color: var(--ink);
+  border-color: var(--ink-4);
+}
+.refine-accept:hover {
+  color: var(--ok);
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+.refine-revert:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+.refine-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  .refine-btn {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+.meeting-points {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+.meeting-points:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Notices between the meeting's head and its columns (speakers, a deleted recording, the AI

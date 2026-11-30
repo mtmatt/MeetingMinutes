@@ -153,6 +153,9 @@ export function UsagePage() {
                       rows={[
                         { label: t("billing.rateTranscription"), value: r.totals.pointsTranscription, text: pointsText(r.totals.pointsTranscription, locale), sub: hoursText(r.totals.sec, locale) },
                         { label: t("billing.rateSummary"), value: r.totals.pointsSummary, text: pointsText(r.totals.pointsSummary, locale), sub: t("usage.summariesN", { n: r.totals.summaries }) },
+                        ...(r.totals.refinements
+                          ? [{ label: t("usage.refine"), value: r.totals.pointsRefine ?? 0, text: pointsText(r.totals.pointsRefine ?? 0, locale), sub: t("usage.refinementsN", { n: r.totals.refinements }) }]
+                          : []),
                       ]}
                     />
                   </Breakdown>
@@ -213,8 +216,13 @@ function Tiles({ r }: { r: UsageReport }) {
   const estimated = !r.prepaid && (x.estimatedItems ?? 0) > 0;
   return (
     <div className="usage-tiles">
-      <Tile icon={<Coins />} label={estimated ? t("usage.pointsEstimated") : t("usage.points")} value={pointsText(x.pointsTranscription + x.pointsSummary, locale)}>
+      <Tile
+        icon={<Coins />}
+        label={estimated ? t("usage.pointsEstimated") : t("usage.points")}
+        value={pointsText(x.pointsTranscription + x.pointsSummary + (x.pointsRefine ?? 0), locale)}
+      >
         {t("usage.pointsSplit", { transcription: pointsText(x.pointsTranscription, locale), summary: pointsText(x.pointsSummary, locale) })}
+        {(x.pointsRefine ?? 0) > 0 && t("usage.pointsSplitRefine", { refine: pointsText(x.pointsRefine!, locale) })}
       </Tile>
       <Tile icon={<Clock />} label={t("usage.recorded")} value={hoursText(x.sec, locale)}>
         {t("usage.meetingsN", { n: x.meetings })}

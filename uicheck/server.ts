@@ -228,6 +228,14 @@ function seedAccount(owner: string): Seeded {
   for (let i = 0; i < 24; i++) {
     insertSegment.run({ m: ready, i, s: i * 7, e: i * 7 + 6, sp: `SPEAKER_0${(i >> 1) % 4}`, text: LINES[i % LINES.length]! });
   }
+  // An AI correction: three sentences changed, their text before it kept.
+  for (const [i, before] of [[1, "上週主要完成了等入流程的改版，另外修了三個和上傳有關的問題。"], [4, "預算的部分維持原案，不過雲端 GPU 的費用要另外列成鳳嫌項目。"], [6, "會，摘要模型會挑跟內容有關的節圖，逐字稿則是全部都放。"]] as const) {
+    db.query("UPDATE segments SET original_text = $o WHERE meeting_id = $m AND idx = $i").run({ m: ready, i, o: before });
+  }
+  db.query(
+    `INSERT INTO refinements (id, meeting_id, created_by, status, model, usage, changed, charged, created_at, started_at, finished_at)
+     VALUES ($id, $m, $u, 'done', 'claude-haiku-5-5', '{"input":18400,"output":1260}', 3, 1840, $t, $t, $t)`,
+  ).run({ id: newId(12), m: ready, u: owner, t: T });
   const slideIds: string[] = [];
   if (slideFiles.length) mkdirSync(slidesDir(ready), { recursive: true });
   slideFiles.forEach((f, i) => {
@@ -238,6 +246,8 @@ function seedAccount(owner: string): Seeded {
     slideIds.push(id);
   });
   insertSummary.run({ id: newId(12), m: ready, u: owner, content: summaryText(slideIds), t: T });
+  // What a prepaid account paid for it (the meeting page and the summary show it).
+  db.query(`UPDATE summaries SET charged = 2350, usage = '{"input_tokens":21400,"output_tokens":1830}' WHERE meeting_id = $m`).run({ m: ready });
 
   const processing = meeting(owner, { title: "研究所課程討論", status: "processing", stage: "diarizing", progress: 0.42, daysAgo: 1 });
   meeting(owner, { title: "排隊中的訪談錄音", status: "queued", daysAgo: 1 });

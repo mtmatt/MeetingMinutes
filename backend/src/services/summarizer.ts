@@ -168,6 +168,8 @@ export function summaryPublic(s: SummaryRow) {
     error: s.error,
     model: s.model,
     usage: s.usage ? JSON.parse(s.usage) : null,
+    /** Points (thousandths) a prepaid account paid for it; null when nothing was charged. */
+    charged: s.charged,
     provider: s.provider,
     speakerNames: parseNameMap(s.speaker_names),
     /** The slides were asked for; how many the model was shown (null until written, or none were). */

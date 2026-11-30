@@ -86,7 +86,16 @@ export function latestRefinement(meetingId: string) {
     .query<RefinementRow, { m: string }>("SELECT * FROM refinements WHERE meeting_id = $m ORDER BY created_at DESC LIMIT 1")
     .get({ m: meetingId });
   if (!r) return null;
-  return { id: r.id, status: r.status, error: r.error, changed: r.changed, createdAt: r.created_at, finishedAt: r.finished_at };
+  return {
+    id: r.id,
+    status: r.status,
+    error: r.error,
+    changed: r.changed,
+    /** Points (thousandths) a prepaid account paid for it; null when nothing was charged. */
+    charged: r.charged,
+    createdAt: r.created_at,
+    finishedAt: r.finished_at,
+  };
 }
 
 export function activeRefinement(meetingId: string): RefinementRow | null {
@@ -139,6 +148,27 @@ export function undoRefinement(meetingId: string): number {
     .run({ m: meetingId }).changes;
   const m = getMeeting(meetingId);
   if (m) touchMeeting(m);
+  return n;
+}
+
+/**
+ * Decide on corrected sentences one by one (or several at once): "accept"
+ * keeps the corrected text and forgets the original, "revert" puts the
+ * original back. Either way the sentence is no longer marked as corrected.
+ * Returns how many sentences were decided.
+ */
+export function reviewRefinement(meetingId: string, ids: readonly number[], action: "accept" | "revert"): number {
+  const sql =
+    action === "accept"
+      ? "UPDATE segments SET original_text = NULL WHERE id = $id AND meeting_id = $m AND original_text IS NOT NULL"
+      : "UPDATE segments SET text = original_text, original_text = NULL WHERE id = $id AND meeting_id = $m AND original_text IS NOT NULL";
+  const q = db.query(sql);
+  let n = 0;
+  db.transaction(() => {
+    for (const id of new Set(ids)) n += q.run({ id, m: meetingId }).changes;
+  })();
+  const m = getMeeting(meetingId);
+  if (n && m) touchMeeting(m);
   return n;
 }
 

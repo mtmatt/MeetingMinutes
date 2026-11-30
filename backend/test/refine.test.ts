@@ -169,6 +169,84 @@ describe("correcting a transcript with a hosted model", () => {
     expect(ledger).toEqual({ title: "前端週會 · 逐字稿修正", delta: -400 });
   });
 
+  test("corrections are kept or changed back one by one, or all at once", async () => {
+    await setRefine(true);
+    const c = await memberClient("refine-review");
+    const id = await meeting(c, ["我們改用瑞克特。", "後端的A屁愛下週凍結。", "瑞克特的版本要升級。", "A屁愛文件也要更新。"]);
+    await c.post(`/api/meetings/${id}/refine`);
+    const m = await waitFor(async () => {
+      const d = await detail(c, id);
+      return d.refinement?.status === "done" && d;
+    });
+    const ids = m.segments.map((s: any) => s.id as number);
+    expect(m.segments.filter((s: any) => s.original != null)).toHaveLength(4);
+
+    // Keep the first: its text stays, it is no longer marked.
+    let r = await c.post(`/api/meetings/${id}/refine/review`, { action: "accept", segments: [ids[0]] });
+    expect(r.status).toBe(200);
+    let body = (await r.json()) as any;
+    expect(body.decided).toBe(1);
+    expect(body.meeting.segments[0]).toMatchObject({ text: "我們改用React。" });
+    expect(body.meeting.segments[0].original).toBeUndefined();
+
+    // Change the second back to what was heard.
+    body = (await (await c.post(`/api/meetings/${id}/refine/review`, { action: "revert", segments: [ids[1]] })).json()) as any;
+    expect(body.meeting.segments[1].text).toBe("後端的A屁愛下週凍結。");
+    expect(body.meeting.segments[1].original).toBeUndefined();
+    // Deciding again on a settled sentence changes nothing.
+    body = (await (await c.post(`/api/meetings/${id}/refine/review`, { action: "revert", segments: [ids[0]] })).json()) as any;
+    expect(body.decided).toBe(0);
+    expect(body.meeting.segments[0].text).toBe("我們改用React。");
+
+    // A sentence typed over by hand is the person's own: undoing all corrections leaves it.
+    expect((await c.req("PATCH", `/api/meetings/${id}/segments/${ids[2]}`, { json: { text: "React 的版本要升級到 20。" } })).status).toBe(200);
+    expect((await detail(c, id)).segments[2].original).toBeUndefined();
+    // Someone else's meeting, and nonsense.
+    const other = await memberClient("refine-review-other");
+    expect((await other.post(`/api/meetings/${id}/refine/review`, { action: "accept", all: true })).status).toBe(404);
+    expect((await c.post(`/api/meetings/${id}/refine/review`, { action: "keep", segments: [ids[3]] })).status).toBe(422);
+    expect((await c.post(`/api/meetings/${id}/refine/review`, { action: "accept", segments: [] })).status).toBe(422);
+
+    // All that are left (one): kept.
+    body = (await (await c.post(`/api/meetings/${id}/refine/review`, { action: "accept", all: true })).json()) as any;
+    expect(body.decided).toBe(1);
+    expect(body.meeting.segments.map((s: any) => s.text)).toEqual(["我們改用React。", "後端的A屁愛下週凍結。", "React 的版本要升級到 20。", "API文件也要更新。"]);
+    expect(body.meeting.segments.some((s: any) => s.original != null)).toBe(false);
+    expect(((await (await c.post(`/api/meetings/${id}/refine/undo`)).json()) as any).restored).toBe(0);
+  });
+
+  test("the meeting shows what its work cost a prepaid account", async () => {
+    await setRefine(true);
+    const c = await memberClient("refine-points");
+    const me = ((await (await c.get("/api/me")).json()) as any).user.id as string;
+    const id = await meeting(c, ["我們改用瑞克特。"]);
+    // A free account: nothing charged, nothing shown.
+    await c.post(`/api/meetings/${id}/refine`);
+    await waitFor(async () => (await detail(c, id)).refinement?.status === "done");
+    let d = await detail(c, id);
+    expect(d.points).toBeNull();
+    expect(d.refinement.charged).toBeNull();
+
+    db.query("UPDATE users SET billing = 'prepaid', credits = 100000 WHERE id = $id").run({ id: me });
+    await c.post(`/api/meetings/${id}/refine/undo`);
+    await c.post(`/api/meetings/${id}/refine`);
+    await waitFor(async () => (await detail(c, id)).refinement?.status === "done" && (await detail(c, id)).refinement.charged != null);
+    db.query(
+      `INSERT INTO summaries (id, meeting_id, created_by, template_id, prompt, output_language, status, content, charged, created_at, finished_at)
+       VALUES ('refine-points-s', $m, $u, NULL, '', 'zh-TW', 'done', '摘要', 1500, $t, $t)`,
+    ).run({ m: id, u: me, t: Date.now() });
+    d = await detail(c, id);
+    expect(d.refinement.charged).toBe(400);
+    expect(d.summaries[0].charged).toBe(1500);
+    expect(d.points).toEqual({ transcription: 0, summaries: 1500, refinements: 400, total: 1900 });
+
+    // The usage page counts corrections too.
+    const u = (await (await c.get("/api/usage?range=30d")).json()) as any;
+    expect(u.totals.refinements).toBe(2);
+    expect(u.totals.pointsRefine).toBeGreaterThanOrEqual(400);
+    expect(u.top.find((m: any) => m.id === id).points).toBe(u.totals.pointsRefine + 1500);
+  });
+
   test("the automatic summary waits for the corrected transcript", async () => {
     await setRefine(true);
     const c = await memberClient("refine-then-summary");

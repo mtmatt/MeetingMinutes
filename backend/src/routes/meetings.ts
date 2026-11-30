@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { CreditsError, availableCredits, insufficient, rates, requireSummaryCredits, requireTranscriptionCredits, summaryEstimate } from "../services/credits";
-import { activeRefinement, enqueueRefinement, refineAvailable, undoRefinement } from "../services/refine";
+import { activeRefinement, enqueueRefinement, refineAvailable, reviewRefinement, undoRefinement } from "../services/refine";
 import { estimateTokens } from "../services/localSummary";
 import { existsSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
@@ -422,6 +422,31 @@ meetingRoutes.post("/:id/refine/undo", (c) => {
   return c.json({ restored, meeting: meetingDetail(getOwnedMeeting(m.id, c.get("user").id)!) });
 });
 
+/**
+ * Decide on corrected sentences one at a time: keep the correction ("accept")
+ * or put the sentence back as it was heard ("revert"). `all`: every corrected sentence.
+ */
+meetingRoutes.post("/:id/refine/review", async (c) => {
+  const m = owned(c, c.req.param("id"));
+  const input = await body(
+    c,
+    z.union([
+      z.object({ action: z.enum(["accept", "revert"]), segments: z.array(z.number().int().positive()).min(1).max(5000) }),
+      z.object({ action: z.enum(["accept", "revert"]), all: z.literal(true) }),
+    ]),
+  );
+  if (activeRefinement(m.id)) httpError(409, "The transcript is being corrected; wait for it to finish.", "refine_running");
+  const ids =
+    "all" in input
+      ? db
+          .query<{ id: number }, { m: string }>("SELECT id FROM segments WHERE meeting_id = $m AND original_text IS NOT NULL")
+          .all({ m: m.id })
+          .map((r) => r.id)
+      : input.segments;
+  const decided = reviewRefinement(m.id, ids, input.action);
+  return c.json({ decided, meeting: meetingDetail(getOwnedMeeting(m.id, c.get("user").id)!) });
+});
+
 // ------------------------------------------------------------------ media
 
 /** The recording was deleted under the retention period: the transcript stays, the media is gone for good. */
@@ -507,8 +532,11 @@ meetingRoutes.patch("/:id/segments/:segId", async (c) => {
       .get({ m: m.id, k: input.speaker });
     if (!target) httpError(422, "Unknown speaker.", "invalid_input");
   }
+  // New words typed by hand are the person's own: an AI correction of the sentence is then
+  // settled, so undoing the corrections later leaves the edit alone.
   db.query(
     `UPDATE segments SET text = COALESCE($text, text),
+       original_text = CASE WHEN $text IS NOT NULL AND $text != text THEN NULL ELSE original_text END,
        speaker = CASE WHEN $setSpeaker THEN $speaker ELSE speaker END, edited = 1 WHERE id = $id`,
   ).run({
     id: seg.id,

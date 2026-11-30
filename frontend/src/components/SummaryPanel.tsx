@@ -612,6 +612,12 @@ export function SummaryPanel({ meeting, selection }: { meeting: MeetingDetail; s
                 input: current.usage.input_tokens.toLocaleString(),
                 output: (current.usage.output_tokens ?? 0).toLocaleString(),
               })}
+            {current.charged != null && current.charged > 0 && (
+              <>
+                {current.usage?.input_tokens != null && " · "}
+                {t("summary.charged", { points: pointsText(current.charged, locale) })}
+              </>
+            )}
           </span>
         </div>
         {showPrompt && <pre className="summary-prompt mono" tabIndex={0}>{current.prompt}</pre>}

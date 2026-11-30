@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AudioLines, Check, ChevronLeft, ChevronRight, Headphones, LocateFixed, Pause, Pencil, Play, Search, Settings2, UserPlus, Users, X } from "lucide-react";
+import { AudioLines, Check, ChevronLeft, ChevronRight, Headphones, LocateFixed, Pause, Pencil, Play, Search, Settings2, Undo2, UserPlus, Users, X } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { api } from "../api/client";
 import type { MeetingDetail, Segment, Speaker, VoiceOutcome } from "../api/types";
 import { useI18n } from "../i18n";
+import { charDiff } from "../lib/diff";
 import { clock, duration, speakerVar, wordCount } from "../lib/format";
 import { usePlayer } from "../lib/player";
 import { Menu } from "./Menu";
@@ -583,19 +584,27 @@ function SpeakerLegend({ meeting, turns, onScroll }: { meeting: MeetingDetail; t
   );
 }
 
+export type RefineDecision = "accept" | "revert";
+
 const SegmentText = memo(function SegmentText({
   seg,
   active,
   query,
   onSeek,
   onEdit,
+  reviewing,
+  onDecide,
 }: {
   seg: Segment;
   active: boolean;
   query: string;
   onSeek: (s: Segment) => void;
   onEdit: (s: Segment) => void;
+  /** Checking AI corrections one by one: a corrected sentence shows what changed, and its two choices. */
+  reviewing: boolean;
+  onDecide: (s: Segment, action: RefineDecision) => void;
 }) {
+  if (reviewing && seg.original != null) return <RefinedSegment seg={seg} active={active} onSeek={onSeek} onEdit={onEdit} onDecide={onDecide} />;
   return (
     <span
       className={`seg ${active ? "active" : ""} ${seg.edited ? "edited" : ""} ${seg.original != null ? "refined" : ""}`}
@@ -609,6 +618,71 @@ const SegmentText = memo(function SegmentText({
     </span>
   );
 });
+
+/**
+ * A sentence the AI corrected, while corrections are being checked: the words
+ * as they were heard struck out, the words that replaced them marked, then
+ * "keep" and "change back". The buttons say what they do to which words, for
+ * screen readers (which do not announce struck-out text).
+ */
+function RefinedSegment({
+  seg,
+  active,
+  onSeek,
+  onEdit,
+  onDecide,
+}: {
+  seg: Segment;
+  active: boolean;
+  onSeek: (s: Segment) => void;
+  onEdit: (s: Segment) => void;
+  onDecide: (s: Segment, action: RefineDecision) => void;
+}) {
+  const { t, locale } = useI18n();
+  const parts = useMemo(() => charDiff(seg.original ?? "", seg.text), [seg.original, seg.text]);
+  const sep = locale === "zh-TW" ? "、" : ", ";
+  const from = parts.filter((p) => p.kind === "del").map((p) => p.text.trim()).filter(Boolean).join(sep) || "—";
+  const to = parts.filter((p) => p.kind === "ins").map((p) => p.text.trim()).filter(Boolean).join(sep) || "—";
+  const stop = (e: ReactMouseEvent) => e.stopPropagation();
+  return (
+    <span
+      className={`seg refined reviewing ${active ? "active" : ""} ${seg.edited ? "edited" : ""}`}
+      data-seg={seg.id}
+      onClick={() => onSeek(seg)}
+      onDoubleClick={() => onEdit(seg)}
+    >
+      {parts.map((p, i) =>
+        p.kind === "same" ? (
+          <Fragment key={i}>{p.text}</Fragment>
+        ) : p.kind === "del" ? (
+          <del key={i}>{p.text}</del>
+        ) : (
+          <ins key={i}>{p.text}</ins>
+        ),
+      )}
+      <span className="refine-actions" onClick={stop} onDoubleClick={stop}>
+        <button
+          type="button"
+          className="refine-btn refine-accept"
+          onClick={() => onDecide(seg, "accept")}
+          title={t("refine.acceptOne", { from, to })}
+          aria-label={t("refine.acceptOne", { from, to })}
+        >
+          <Check />
+        </button>
+        <button
+          type="button"
+          className="refine-btn refine-revert"
+          onClick={() => onDecide(seg, "revert")}
+          title={t("refine.revertOne", { from, to })}
+          aria-label={t("refine.revertOne", { from, to })}
+        >
+          <Undo2 />
+        </button>
+      </span>{" "}
+    </span>
+  );
+}
 
 /**
  * One line of the transcript being edited. Enter saves, Escape cancels, Tab and
@@ -671,7 +745,7 @@ function SegmentEditor({
   );
 }
 
-export function Transcript({ meeting }: { meeting: MeetingDetail }) {
+export function Transcript({ meeting, reviewing = false }: { meeting: MeetingDetail; reviewing?: boolean }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const qc = useQueryClient();
@@ -752,7 +826,9 @@ export function Transcript({ meeting }: { meeting: MeetingDetail }) {
     if (clip) held.current = true;
     else if (playing && !wasPlaying.current) held.current = false;
     wasPlaying.current = playing;
-    if (!follow || detached || editing != null || held.current) return;
+    // Only while playing: opening a meeting (paused at its start) leaves the page where it is.
+    // A seek while paused brings its line into view below.
+    if (!playing || !follow || detached || editing != null || held.current) return;
     scrollToActive(false);
   }, [activeId, follow, detached, editing, clip, playing, scrollToActive]);
 
@@ -796,6 +872,40 @@ export function Transcript({ meeting }: { meeting: MeetingDetail }) {
 
   const onSeek = useCallback((s: Segment) => seek(s.start, true), [seek]);
   const onEdit = useCallback((s: Segment) => setEditing(s.id), []);
+
+  // Checking AI corrections: keep one, or change it back, then on to the next one.
+  const deciding = useRef(false);
+  const segmentsRef = useRef(meeting.segments);
+  segmentsRef.current = meeting.segments;
+  const onDecide = useCallback(
+    async (seg: Segment, action: RefineDecision) => {
+      if (deciding.current) return;
+      deciding.current = true;
+      // The next corrected sentence after this one (or else the first before it).
+      const list = segmentsRef.current;
+      const at = list.findIndex((s) => s.id === seg.id);
+      const next = [...list.slice(at + 1), ...list.slice(0, Math.max(0, at))].find((s) => s.original != null && s.id !== seg.id);
+      try {
+        const r = await api.reviewRefine(meeting.id, { action, segments: [seg.id] });
+        qc.setQueryData(["meeting", meeting.id], { meeting: r.meeting });
+        if (next) {
+          requestAnimationFrame(() => {
+            const el = listRef.current?.querySelector<HTMLElement>(`[data-seg="${next.id}"]`);
+            const btn = el?.querySelector<HTMLButtonElement>(".refine-accept");
+            if (!el || !btn) return;
+            btn.focus({ preventScroll: true });
+            const box = el.getBoundingClientRect();
+            if (box.top < 120 || box.bottom > window.innerHeight - 160) el.scrollIntoView({ block: "center", behavior: "smooth" });
+          });
+        }
+      } catch (e) {
+        toast.error(e);
+      } finally {
+        deciding.current = false;
+      }
+    },
+    [meeting.id, qc, toast],
+  );
 
   /** Save the line being edited (if changed) and edit another one (null: stop editing). */
   const commitAndEdit = (seg: Segment, text: string | null, next: number | null) => {
@@ -951,7 +1061,15 @@ export function Transcript({ meeting }: { meeting: MeetingDetail }) {
                         onMove={(text, step) => moveFrom(s, text, step)}
                       />
                     ) : (
-                      <SegmentText seg={s} active={s.id === activeId} query={q} onSeek={onSeek} onEdit={onEdit} />
+                      <SegmentText
+                        seg={s}
+                        active={s.id === activeId}
+                        query={q}
+                        onSeek={onSeek}
+                        onEdit={onEdit}
+                        reviewing={reviewing}
+                        onDecide={onDecide}
+                      />
                     )}
                   </Fragment>
                 ))}

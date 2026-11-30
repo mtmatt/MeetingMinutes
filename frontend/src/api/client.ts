@@ -222,6 +222,9 @@ export const api = {
   deleteSlide: (id: string, sid: string) => del<{ ok: true }>(`/meetings/${id}/slides/${encodeURIComponent(sid)}`),
   refineMeeting: (id: string) => post<{ meeting: MeetingDetail }>(`/meetings/${id}/refine`, {}),
   undoRefineMeeting: (id: string) => post<{ restored: number; meeting: MeetingDetail }>(`/meetings/${id}/refine/undo`, {}),
+  /** Keep AI corrections ("accept") or change sentences back ("revert"): some, or all of them. */
+  reviewRefine: (id: string, b: { action: "accept" | "revert"; segments: number[] } | { action: "accept" | "revert"; all: true }) =>
+    post<{ decided: number; meeting: MeetingDetail }>(`/meetings/${id}/refine/review`, b),
   adminRefine: () => get<RefineState>("/admin/refine"),
   adminPerf: (window: PerfWindow) => get<PerfReport>(`/admin/perf?window=${window}`),
   adminSaveRefine: (s: RefineSettings) => put<RefineState>("/admin/refine", s),

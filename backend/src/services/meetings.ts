@@ -285,6 +285,27 @@ export function meetingSummary(m: MeetingRow) {
   };
 }
 
+/**
+ * The points (thousandths) a prepaid account paid for this meeting: its
+ * transcriptions, the summaries it still has, and the AI corrections. Null when
+ * nothing was charged (a free account, free rates, or work from before points).
+ */
+export function meetingPoints(meetingId: string) {
+  const r = db
+    .query<{ transcription: number | null; summaries: number | null; refinements: number | null }, { m: string }>(
+      `SELECT
+         (SELECT SUM(charged) FROM jobs WHERE meeting_id = $m AND kind = 'transcribe') AS transcription,
+         (SELECT SUM(charged) FROM summaries WHERE meeting_id = $m) AS summaries,
+         (SELECT SUM(charged) FROM refinements WHERE meeting_id = $m) AS refinements`,
+    )
+    .get({ m: meetingId });
+  if (!r || (r.transcription == null && r.summaries == null && r.refinements == null)) return null;
+  const transcription = r.transcription ?? 0;
+  const summaries = r.summaries ?? 0;
+  const refinements = r.refinements ?? 0;
+  return { transcription, summaries, refinements, total: transcription + summaries + refinements };
+}
+
 export function meetingDetail(m: MeetingRow) {
   const speakers = db
     .query<SpeakerRow, { m: string }>("SELECT * FROM speakers WHERE meeting_id = $m ORDER BY key")
@@ -312,6 +333,7 @@ export function meetingDetail(m: MeetingRow) {
       ...(s.original_text != null ? { original: s.original_text } : {}),
     })),
     refinement: latestRefinement(m.id),
+    points: meetingPoints(m.id),
     /** What was on screen, picked in the uploader's browser, in order. */
     slides: listSlides(m.id).map(slidePublic),
     summaries: summaries.map(summaryPublic),
