@@ -30,6 +30,21 @@ You may show a slide in the document where it helps the reader more than words w
 /** Said with the notes of a long meeting: the slides they mention can still be shown. */
 export const SLIDES_IN_NOTES = `The notes mention slides by number. You may show one in the document where it helps the reader more than words would, on a line of its own, as ![short description](slide:N), using only the numbers the notes give.`;
 
+/**
+ * The slides a part of the transcript is shown: all that appeared during it
+ * when they fit, else as many as fit, spread evenly over the part (not just
+ * its first ones).
+ */
+export function slidesForPart(during: SummarySlide[], room: number): SummarySlide[] {
+  const cost = (sl: SummarySlide) => sl.tokens + 16;
+  if (during.reduce((n, sl) => n + cost(sl), 0) <= room) return during;
+  for (let k = during.length - 1; k > 0; k--) {
+    const picked = Array.from({ length: k }, (_, i) => during[Math.floor(((i + 0.5) * during.length) / k)]!);
+    if (picked.reduce((n, sl) => n + cost(sl), 0) <= room) return picked;
+  }
+  return [];
+}
+
 function toImages(slides: SummarySlide[]): ChatImage[] {
   return slides.map((sl) => ({ label: sl.label, data: sl.load(), mediaType: "image/jpeg", tokens: sl.tokens }));
 }
@@ -237,14 +252,10 @@ async function summarizeWith(p: SummaryPromptParts, s: ChatTarget, opts: LocalSu
       const from = i === 0 ? Number.NEGATIVE_INFINITY : seconds(timeOf(lines[0]));
       const next = chunks[i + 1];
       const to = next ? seconds(timeOf(next[0])) : Number.POSITIVE_INFINITY;
-      const shown: SummarySlide[] = [];
-      let used = estimateTokens(SLIDES_NOTE);
-      for (const sl of p.slides) {
-        if (sl.at < from || sl.at >= to) continue;
-        if (used + sl.tokens + 16 > slideRoom) break;
-        used += sl.tokens + 16;
-        shown.push(sl);
-      }
+      const shown = slidesForPart(
+        p.slides.filter((sl) => sl.at >= from && sl.at < to),
+        slideRoom - estimateTokens(SLIDES_NOTE),
+      );
       slidesSent += shown.length;
       const note = shown.length ? `${SLIDES_NOTE}\n\n` : "";
       const r = await call(

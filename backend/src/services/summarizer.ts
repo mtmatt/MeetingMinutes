@@ -33,10 +33,18 @@ function languageDirective(outputLanguage: OutputLanguage, meeting: MeetingRow):
   return base;
 }
 
-/** Merge consecutive segments of the same speaker into one transcript line. */
+/**
+ * A long turn is cut into lines of about a minute (or this many characters),
+ * each with its own time, so a lecture or a monologue keeps timestamps the
+ * summary can cite, and a transcript read in parts knows when each part is.
+ */
+const LINE_SEC = 60;
+const LINE_CHARS = 500;
+
+/** Merge consecutive segments of the same speaker into transcript lines (a new line every minute or so of one turn). */
 export function renderTranscript(segments: SegmentRow[], speakers: Map<string, string>): string {
   const lines: string[] = [];
-  let current: { speaker: string | null; start: number; parts: string[] } | null = null;
+  let current: { speaker: string | null; start: number; parts: string[]; chars: number } | null = null;
   const flush = () => {
     if (!current) return;
     const name = current.speaker ? (speakers.get(current.speaker) ?? current.speaker) : null;
@@ -45,11 +53,12 @@ export function renderTranscript(segments: SegmentRow[], speakers: Map<string, s
     current = null;
   };
   for (const s of segments) {
-    if (current && current.speaker === s.speaker) {
+    if (current && current.speaker === s.speaker && s.start_sec - current.start < LINE_SEC && current.chars < LINE_CHARS) {
       current.parts.push(s.text);
+      current.chars += s.text.length;
     } else {
       flush();
-      current = { speaker: s.speaker, start: s.start_sec, parts: [s.text] };
+      current = { speaker: s.speaker, start: s.start_sec, parts: [s.text], chars: s.text.length };
     }
   }
   flush();

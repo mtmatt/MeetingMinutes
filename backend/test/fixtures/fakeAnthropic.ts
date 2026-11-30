@@ -10,9 +10,10 @@
  *   ECHO_SPEAKERS_PLEASE  writes the transcript lines back
  *   NO_PICTURES_PLEASE    400 "image input is not supported" when pictures are sent
  *   SHOW_SLIDES_PLEASE    shows slide 2, a slide it was not shown (9) and a picture from elsewhere
- * Every request's prompt (system + user text) is written to FAKE_ANTHROPIC_PROMPT_FILE.
+ * Every request's prompt (system + user text) is written to FAKE_ANTHROPIC_PROMPT_FILE, and a line
+ * about it (pictures, characters, answer budget) appended to FAKE_ANTHROPIC_PROMPT_FILE.log.
  */
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 
 export const FAKE_ANTHROPIC_KEY = "test-anthropic-key-0123456789abcdef";
 
@@ -60,6 +61,9 @@ export function startFakeAnthropic(opts: FakeAnthropicOptions) {
       const user = body.messages.map((m) => flatten(m.content)).join("\n\n");
       const prompt = `${body.system ?? ""}\n\n${user}`;
       writeFileSync(opts.promptFile, prompt);
+      // One line per request: how many pictures and characters of text it carried, and its answer budget.
+      const images = [...prompt.matchAll(/<<image \S+ (\d+)>>/g)].map((m) => Number(m[1]));
+      appendFileSync(`${opts.promptFile}.log`, `${JSON.stringify({ images, chars: prompt.replace(/<<image [^>]*>>/g, "").length, maxTokens: (body as { max_tokens?: number }).max_tokens })}\n`);
       if (prompt.includes("FAIL_PLEASE")) return error(400, "invalid_request_error", "usage limit reached");
       if (prompt.includes("NO_PICTURES_PLEASE") && prompt.includes("<<image ")) return error(400, "invalid_request_error", "image input is not supported by this model");
       if (prompt.includes("SLOW_PLEASE")) {

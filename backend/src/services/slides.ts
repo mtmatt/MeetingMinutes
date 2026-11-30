@@ -27,9 +27,16 @@ export const SLIDE_LIMITS = {
   maxEdge: 2560,
   /** Smallest side: a picture smaller than this holds nothing readable. */
   minEdge: 64,
-  /** Most pictures one summary is shown (Anthropic takes up to 100 in one request). */
+  /**
+   * Most pictures one summary is shown. Anthropic takes up to 600 in one request (100 on
+   * 200K-token models), and over 20 only up to 3,000 px a side, which maxEdge stays under.
+   */
   perSummary: 50,
-  /** Most bytes of pictures one request carries (base64 adds a third; requests are capped at 32 MB). */
+  /**
+   * Most bytes of pictures one request carries (base64 adds a third). Anthropic allows 128 MB
+   * a request and 10 MB a picture (Bedrock 5 MB; maxBytes stays under both); OpenAI-compatible
+   * servers often far less.
+   */
   summaryBytes: 16 * 1024 * 1024,
 };
 
@@ -158,11 +165,29 @@ export function slidePublic(s: SlideRow) {
 }
 
 /**
- * About how many tokens a model spends reading a picture: Anthropic counts
- * width × height / 750 after scaling it to fit 1568 pixels and 1.15 megapixels;
- * OpenAI's and Gemini's counts come out close to that for slide-sized pictures.
+ * About how many tokens a model spends reading a picture, on the high side so
+ * that what is sent fits the context window. Claude models from 4.7 on read
+ * pictures in 28 × 28-pixel patches, one token each, after scaling them to fit
+ * 2,576 pixels on the long edge and 4,784 patches (a 2560 × 1440 picture is
+ * the full 4,784; the browser's 1280 × 720 about 1,200). Older models scale to
+ * 1,568 pixels and 1.15 megapixels and count width × height / 750. OpenAI's
+ * and Gemini's counts come out close to these for slide-sized pictures.
  */
 export function slideTokens(width: number, height: number): number {
+  return Math.max(patchTokens(width, height), legacyTokens(width, height));
+}
+
+function patchTokens(width: number, height: number): number {
+  const MAX_EDGE = 2576;
+  const MAX_PATCHES = 4784;
+  let scale = Math.min(1, MAX_EDGE / Math.max(width, height));
+  const patches = (s: number) => Math.ceil((width * s) / 28) * Math.ceil((height * s) / 28);
+  // Shrink until it fits the patch limit (a few steps at most).
+  while (patches(scale) > MAX_PATCHES) scale *= Math.sqrt(MAX_PATCHES / patches(scale)) * 0.999;
+  return patches(scale);
+}
+
+function legacyTokens(width: number, height: number): number {
   let w = width;
   let h = height;
   const edge = 1568 / Math.max(w, h);
