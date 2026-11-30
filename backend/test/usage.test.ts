@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { db, now } from "../src/db";
+import { migrations } from "../src/db/migrations";
 import { usageReport } from "../src/services/usage";
 import { adminClient, memberClient } from "./helpers";
 
@@ -105,6 +107,61 @@ describe("usage dashboard", () => {
     const site = (await (await admin.get("/api/usage?user=all&range=90d")).json()) as any;
     expect(site.byUser.find((u: any) => u.username === "usage-bob").sec).toBe(1200);
     expect((await admin.get("/api/usage?user=nobody")).status).toBe(404);
+  });
+
+  test("a deleted meeting's work stays counted, and its charges stay listed without a link", async () => {
+    const c = await memberClient("usage-deleter");
+    const me = await userId(c);
+    db.query("UPDATE users SET billing = 'prepaid' WHERE id = $id").run({ id: me });
+    const id = seed(me, { daysAgo: 2, sec: 1200, charged: 20_000, summaries: [{ template: "Standard", input: 10_000, output: 1_000, charged: 2_000 }] });
+    const t = now() - 2 * DAY;
+    db.query(
+      `INSERT INTO refinements (id, meeting_id, created_by, status, model, usage, charged, created_at, finished_at)
+       VALUES ($id, $m, $u, 'done', 'haiku', $usage, 1500, $t, $t)`,
+    ).run({ id: `${id}-r`, m: id, u: me, usage: JSON.stringify({ input: 5000, output: 500 }), t });
+    db.query(
+      `INSERT INTO credit_ledger (user_id, delta, balance, kind, meeting_id, title, quantity, created_at) VALUES ($u, -20000, 0, 'transcription', $m, 'Meeting', '{"sec":1200}', $t)`,
+    ).run({ u: me, m: id, t });
+    const before = (await (await c.get("/api/usage")).json()) as any;
+
+    expect((await c.del(`/api/meetings/${id}`)).status).toBe(200);
+    const after = (await (await c.get("/api/usage")).json()) as any;
+    expect(after.totals).toEqual(before.totals);
+    expect(after.totals).toMatchObject({ sec: 1200, transcriptions: 1, summaries: 1, refinements: 1, pointsTranscription: 20_000, pointsSummary: 2_000, pointsRefine: 1_500 });
+    expect(after.series).toEqual(before.series);
+    expect(after.templates).toEqual(before.templates);
+    expect(after.top[0]).toMatchObject({ id, deleted: true, points: 23_500, title: expect.any(String) });
+    expect(before.top[0].deleted).toBe(false);
+    // The ledger keeps the charge, marked, with no link to a page that is gone.
+    const billing = (await (await c.get("/api/billing")).json()) as any;
+    const entry = billing.ledger.find((e: any) => e.kind === "transcription");
+    expect(entry).toMatchObject({ meetingId: null, meetingDeleted: true, title: "Meeting" });
+    // An administrator still sees how much, not what it was called.
+    const admin = await adminClient();
+    const theirs = (await (await admin.get(`/api/usage?user=${me}`)).json()) as any;
+    expect(theirs.totals.pointsTranscription).toBe(20_000);
+    expect(theirs.top[0]).toMatchObject({ id: null, title: null });
+  });
+
+  test("meetings deleted before the archive existed are recovered from the ledger", () => {
+    // The schema as it was before the archive, with charges for a meeting already gone.
+    const at = migrations.findIndex((sql) => sql.includes("CREATE TABLE usage_archive"));
+    const old = new Database(":memory:");
+    for (const sql of migrations.slice(0, at)) old.exec(sql);
+    const t = Date.UTC(2026, 10, 1);
+    old.query("INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at) VALUES ('u1', 'u1', 'u1', 'x', 'member', $t, $t)").run({ t });
+    const add = old.query("INSERT INTO credit_ledger (user_id, delta, balance, kind, meeting_id, title, quantity, created_at) VALUES ('u1', $d, 0, $k, $m, $title, $q, $t)");
+    add.run({ d: -5000, k: "transcription", m: "gone", title: "Old", q: '{"sec":300}', t });
+    add.run({ d: -800, k: "summary", m: "gone", title: "Old", q: '{"input":4000,"output":200}', t });
+    add.run({ d: -300, k: "summary", m: "gone", title: "Old · 逐字稿修正", q: '{"input":1000,"output":100}', t });
+    add.run({ d: 100_000, k: "purchase", m: null, title: null, q: null, t });
+    old.exec(migrations[at]!);
+    const rows = old.query("SELECT kind, title, duration_sec, usage, charged FROM usage_archive ORDER BY id").all() as any[];
+    expect(rows).toEqual([
+      { kind: "transcribe", title: "Old", duration_sec: 300, usage: null, charged: 5000 },
+      { kind: "summary", title: "Old", duration_sec: null, usage: '{"input_tokens":4000,"output_tokens":200}', charged: 800 },
+      { kind: "refine", title: "Old", duration_sec: null, usage: '{"input":1000,"output":100}', charged: 300 },
+    ]);
   });
 
   test("months run back from the current one, and days are Taiwan days", () => {

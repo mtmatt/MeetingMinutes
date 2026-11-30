@@ -11,15 +11,41 @@ import { rates, summaryCost, transcriptionCost } from "./credits";
  * current rates. An administrator can
  * ask for one person or the whole site (then also by person).
  *
- * It counts finished work on recordings still in the library: transcribing again
- * counts again, and a deleted recording takes its work with it (the points ledger on
- * the purchase page keeps every charge).
+ * It counts finished work: transcribing again counts again, and a meeting's work still
+ * counts after the meeting is deleted (kept in usage_archive), so what is shown adds up
+ * to what was charged.
  */
 
 export const USAGE_RANGES = ["30d", "90d", "12m", "all"] as const;
 export type UsageRange = (typeof USAGE_RANGES)[number];
 
 const DAY = 86_400_000;
+
+/**
+ * Keep a meeting's finished work (transcriptions, summaries, corrections) for the usage
+ * dashboard before the meeting is deleted. Call it in the deleting transaction.
+ */
+export function archiveUsage(meetingId: string, t = now()) {
+  const p = { m: meetingId, t };
+  db.query(
+    `INSERT INTO usage_archive (kind, user_id, meeting_id, title, language, duration_sec, occurred_at, meeting_created_at, charged, finished_at, deleted_at)
+     SELECT 'transcribe', m.owner_id, m.id, m.title, m.language, m.duration_sec, m.occurred_at, m.created_at, j.charged, j.finished_at, $t
+       FROM jobs j JOIN meetings m ON m.id = j.meeting_id
+      WHERE j.meeting_id = $m AND j.kind = 'transcribe' AND j.status = 'done' AND j.finished_at IS NOT NULL`,
+  ).run(p);
+  db.query(
+    `INSERT INTO usage_archive (kind, user_id, meeting_id, title, template_name, model, usage, charged, finished_at, deleted_at)
+     SELECT 'summary', s.created_by, m.id, m.title, s.template_name, s.model, s.usage, s.charged, s.finished_at, $t
+       FROM summaries s JOIN meetings m ON m.id = s.meeting_id
+      WHERE s.meeting_id = $m AND s.status = 'done' AND s.finished_at IS NOT NULL`,
+  ).run(p);
+  db.query(
+    `INSERT INTO usage_archive (kind, user_id, meeting_id, title, model, usage, charged, finished_at, deleted_at)
+     SELECT 'refine', s.created_by, m.id, m.title, s.model, s.usage, s.charged, s.finished_at, $t
+       FROM refinements s JOIN meetings m ON m.id = s.meeting_id
+      WHERE s.meeting_id = $m AND s.status = 'done' AND s.finished_at IS NOT NULL`,
+  ).run(p);
+}
 /** Taiwan is UTC+8 all year. */
 const TZ = 8 * 3_600_000;
 
@@ -42,6 +68,8 @@ interface TranscriptionRow {
   created_at: number;
   finished_at: number;
   charged: number | null;
+  /** 1: the meeting has since been deleted (from usage_archive). */
+  deleted: number;
 }
 
 interface SummaryRow {
@@ -53,6 +81,8 @@ interface SummaryRow {
   usage: string | null;
   finished_at: number;
   charged: number | null;
+  /** 1: the meeting has since been deleted (from usage_archive). */
+  deleted: number;
 }
 
 export interface UsageBucket {
@@ -73,6 +103,8 @@ interface RefinementRow {
   usage: string | null;
   finished_at: number;
   charged: number | null;
+  /** 1: the meeting has since been deleted (from usage_archive). */
+  deleted: number;
 }
 
 interface Group {
@@ -130,6 +162,7 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
   const byMonth = range === "12m" || range === "all";
   const owner = userId ? "AND m.owner_id = $u" : "";
   const by = userId ? "AND s.created_by = $u" : "";
+  const archived = userId ? "AND a.user_id = $u" : "";
   const params: Record<string, string> = userId ? { u: userId } : {};
 
   // The period: whole Taiwan days (or months), ending with the current one.
@@ -146,7 +179,9 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
            UNION ALL
            SELECT MIN(s.finished_at) FROM summaries s WHERE s.status = 'done' ${by}
            UNION ALL
-           SELECT MIN(s.finished_at) FROM refinements s WHERE s.status = 'done' ${by})`,
+           SELECT MIN(s.finished_at) FROM refinements s WHERE s.status = 'done' ${by}
+           UNION ALL
+           SELECT MIN(a.finished_at) FROM usage_archive a WHERE 1 = 1 ${archived})`,
       )
       .get(params)?.t;
     from = startOfMonth(first ?? at);
@@ -154,27 +189,39 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
 
   const transcriptions = db
     .query<TranscriptionRow, Record<string, string | number>>(
-      `SELECT j.meeting_id, m.title, m.owner_id, m.language, m.duration_sec, m.occurred_at, m.created_at, j.finished_at, j.charged
+      `SELECT j.meeting_id, m.title, m.owner_id, m.language, m.duration_sec, m.occurred_at, m.created_at, j.finished_at, j.charged, 0 AS deleted
          FROM jobs j JOIN meetings m ON m.id = j.meeting_id
         WHERE j.kind = 'transcribe' AND j.status = 'done' AND j.finished_at >= $from ${owner}
-        ORDER BY j.finished_at`,
+       UNION ALL
+       SELECT a.meeting_id, a.title, a.user_id, a.language, a.duration_sec, a.occurred_at, COALESCE(a.meeting_created_at, a.finished_at), a.finished_at, a.charged, 1
+         FROM usage_archive a
+        WHERE a.kind = 'transcribe' AND a.finished_at >= $from ${archived}
+        ORDER BY 8`,
     )
     .all({ ...params, from });
   const summaries = db
     .query<SummaryRow, Record<string, string | number>>(
-      `SELECT s.meeting_id, m.title, s.created_by, s.template_name, s.model, s.usage, s.finished_at, s.charged
+      `SELECT s.meeting_id, m.title, s.created_by, s.template_name, s.model, s.usage, s.finished_at, s.charged, 0 AS deleted
          FROM summaries s JOIN meetings m ON m.id = s.meeting_id
         WHERE s.status = 'done' AND s.finished_at >= $from ${by}
-        ORDER BY s.finished_at`,
+       UNION ALL
+       SELECT a.meeting_id, a.title, a.user_id, a.template_name, a.model, a.usage, a.finished_at, a.charged, 1
+         FROM usage_archive a
+        WHERE a.kind = 'summary' AND a.finished_at >= $from ${archived}
+        ORDER BY 7`,
     )
     .all({ ...params, from });
   // AI corrections of transcripts, paid at the summary rates.
   const refinements = db
     .query<RefinementRow, Record<string, string | number>>(
-      `SELECT s.meeting_id, m.title, s.created_by, s.usage, s.finished_at, s.charged
+      `SELECT s.meeting_id, m.title, s.created_by, s.usage, s.finished_at, s.charged, 0 AS deleted
          FROM refinements s JOIN meetings m ON m.id = s.meeting_id
         WHERE s.status = 'done' AND s.finished_at >= $from ${by}
-        ORDER BY s.finished_at`,
+       UNION ALL
+       SELECT a.meeting_id, a.title, a.user_id, a.usage, a.finished_at, a.charged, 1
+         FROM usage_archive a
+        WHERE a.kind = 'refine' AND a.finished_at >= $from ${archived}
+        ORDER BY 5`,
     )
     .all({ ...params, from });
   const failed = db
@@ -220,7 +267,7 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
   const languages = new Map<string, Group>();
   const lengths = new Map<string, Group>(LENGTHS.map((l) => [l.key, { key: l.key, count: 0, sec: 0, points: 0 }]));
   const weekdays = new Map<string, Group>(Array.from({ length: 7 }, (_, i) => [String(i), { key: String(i), count: 0, sec: 0, points: 0 }]));
-  const meetings = new Map<string, { id: string; title: string; sec: number; transcriptions: number; summaries: number; points: number }>();
+  const meetings = new Map<string, { id: string; title: string; deleted: boolean; sec: number; transcriptions: number; summaries: number; points: number }>();
   const people = new Map<string, { sec: number; transcriptions: number; summaries: number; points: number }>();
   const person = (id: string | null) => {
     const k = id ?? "";
@@ -228,8 +275,8 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
     people.set(k, p);
     return p;
   };
-  const meeting = (id: string, title: string) => {
-    const m = meetings.get(id) ?? { id, title, sec: 0, transcriptions: 0, summaries: 0, points: 0 };
+  const meeting = (id: string, title: string, deleted: number) => {
+    const m = meetings.get(id) ?? { id, title, deleted: !!deleted, sec: 0, transcriptions: 0, summaries: 0, points: 0 };
     meetings.set(id, m);
     return m;
   };
@@ -253,7 +300,7 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
     bump(lengths, len.key, sec, pts);
     // The weekday the meeting was held (or, without a date, added), in Taiwan.
     bump(weekdays, String(new Date((r.occurred_at ?? r.created_at) + TZ).getUTCDay()), sec, pts);
-    const m = meeting(r.meeting_id, r.title);
+    const m = meeting(r.meeting_id, r.title, r.deleted);
     m.sec += sec;
     m.transcriptions += 1;
     m.points += pts;
@@ -290,7 +337,7 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
     // A summary written from a prompt typed for it has no template name.
     tally(templates, s.template_name ?? "", pts, tk);
     tally(models, s.model ?? "", pts, tk);
-    const m = meeting(s.meeting_id, s.title);
+    const m = meeting(s.meeting_id, s.title, s.deleted);
     m.summaries += 1;
     m.points += pts;
     const p = person(s.created_by);
@@ -305,7 +352,7 @@ export function usageReport(userId: string | null, range: UsageRange, at = now()
     totals.pointsRefine += pts;
     const b = bucket(r.finished_at);
     if (b) b.points += pts;
-    meeting(r.meeting_id, r.title).points += pts;
+    meeting(r.meeting_id, r.title, r.deleted).points += pts;
     person(r.created_by).points += pts;
   }
 

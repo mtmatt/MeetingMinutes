@@ -176,6 +176,8 @@ export interface LedgerEntry {
   note: string | null;
   created_by: string | null;
   created_at: number;
+  /** 1 when the entry's meeting has since been deleted (ledger() works it out). */
+  meeting_gone?: number;
 }
 
 /**
@@ -222,7 +224,12 @@ export function addCredits(
 }
 
 export function ledger(userId: string, limit = 50): LedgerEntry[] {
-  return db.query<LedgerEntry, { u: string; n: number }>("SELECT * FROM credit_ledger WHERE user_id = $u ORDER BY id DESC LIMIT $n").all({ u: userId, n: limit });
+  return db
+    .query<LedgerEntry, { u: string; n: number }>(
+      `SELECT l.*, (l.meeting_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM meetings m WHERE m.id = l.meeting_id)) AS meeting_gone
+         FROM credit_ledger l WHERE l.user_id = $u ORDER BY l.id DESC LIMIT $n`,
+    )
+    .all({ u: userId, n: limit });
 }
 
 export function publicLedgerEntry(e: LedgerEntry) {
@@ -231,7 +238,9 @@ export function publicLedgerEntry(e: LedgerEntry) {
     delta: e.delta,
     balance: e.balance,
     kind: e.kind,
-    meetingId: e.meeting_id,
+    // A deleted meeting has no page to link to; its title stays, as what was paid for.
+    meetingId: e.meeting_gone ? null : e.meeting_id,
+    meetingDeleted: !!e.meeting_gone,
     title: e.title,
     quantity: e.quantity ? (JSON.parse(e.quantity) as Record<string, number>) : null,
     orderId: e.order_id,

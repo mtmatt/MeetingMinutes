@@ -359,6 +359,7 @@ function History({ ledger }: { ledger: LedgerEntry[] }) {
                       {(e.kind === "transcription" || e.kind === "summary") && e.title && (
                         <span className="billing-history-title">
                           {e.meetingId ? <Link to={`/m/${e.meetingId}`}>{e.title}</Link> : e.title}
+                          {e.meetingDeleted && <span className="faint"> · {t("common.meetingDeleted")}</span>}
                         </span>
                       )}
                       <span className={e.kind === "transcription" || e.kind === "summary" ? "faint billing-history-what" : ""}>{what(e)}</span>

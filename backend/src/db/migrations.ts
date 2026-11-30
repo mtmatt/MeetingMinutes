@@ -547,4 +547,45 @@ export const migrations: string[] = [
   // 23: an order adds its points once: applyResult already makes sure of it in its transaction;
   // the database refuses a second purchase entry for the same order as well.
   `CREATE UNIQUE INDEX credit_ledger_order ON credit_ledger(order_id) WHERE order_id IS NOT NULL;`,
+  // 24: finished work on meetings that have since been deleted, so usage still adds up to what was
+  // charged. deleteMeeting copies it here; the meetings deleted before now are recovered from the
+  // points ledger (charged work only: free work on them is gone with them).
+  `
+  CREATE TABLE usage_archive (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind               TEXT NOT NULL CHECK (kind IN ('transcribe', 'summary', 'refine')),
+    -- The owner (a transcription) or who asked (a summary or correction); gone with their account.
+    user_id            TEXT REFERENCES users(id) ON DELETE CASCADE,
+    meeting_id         TEXT NOT NULL,
+    title              TEXT,
+    language           TEXT,
+    duration_sec       REAL,
+    occurred_at        INTEGER,
+    meeting_created_at INTEGER,
+    template_name      TEXT,
+    model              TEXT,
+    usage              TEXT,
+    charged            INTEGER,
+    finished_at        INTEGER NOT NULL,
+    deleted_at         INTEGER NOT NULL
+  );
+  CREATE INDEX usage_archive_user ON usage_archive(user_id, finished_at);
+  CREATE INDEX usage_archive_time ON usage_archive(finished_at);
+  INSERT INTO usage_archive (kind, user_id, meeting_id, title, duration_sec, usage, charged, finished_at, deleted_at)
+    SELECT
+      CASE WHEN l.kind = 'transcription' THEN 'transcribe'
+           WHEN json_extract(l.quantity, '$.refine') = 1 OR l.title LIKE '% · 逐字稿修正' THEN 'refine'
+           ELSE 'summary' END,
+      l.user_id, l.meeting_id,
+      CASE WHEN l.kind = 'summary' AND l.title LIKE '% · 逐字稿修正' THEN substr(l.title, 1, length(l.title) - 8) ELSE l.title END,
+      CASE WHEN l.kind = 'transcription' THEN json_extract(l.quantity, '$.sec') END,
+      CASE WHEN l.kind = 'transcription' THEN NULL
+           WHEN json_extract(l.quantity, '$.refine') = 1 OR l.title LIKE '% · 逐字稿修正'
+             THEN json_object('input', json_extract(l.quantity, '$.input'), 'output', json_extract(l.quantity, '$.output'))
+           ELSE json_object('input_tokens', json_extract(l.quantity, '$.input'), 'output_tokens', json_extract(l.quantity, '$.output')) END,
+      -l.delta, l.created_at, l.created_at
+    FROM credit_ledger l
+    WHERE l.kind IN ('transcription', 'summary') AND l.delta < 0 AND l.meeting_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM meetings m WHERE m.id = l.meeting_id);
+  `,
 ];

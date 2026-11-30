@@ -565,7 +565,7 @@ By default it talks to this machine's server directly (`http://localhost:PORT`),
 
 ## Usage dashboard
 
-**Usage** (in the account menu, at `/usage`) shows what a person used over the last 30 or 90 days (by day), 12 months or all time (by month): hours of recording transcribed, summaries and the tokens they read and wrote, and, on a prepaid account, the points they cost. The work is sorted by language, recording length, weekday of the meeting, summary template and summary model, with the meetings that used the most. It counts finished work on recordings still in the library (transcribing again counts again; deleted recordings are left out; failures are noted but not counted), in Taiwan time; every charge stays listed on the purchase page.
+**Usage** (in the account menu, at `/usage`) shows what a person used over the last 30 or 90 days (by day), 12 months or all time (by month): hours of recording transcribed, summaries and the tokens they read and wrote, and, on a prepaid account, the points they cost. The work is sorted by language, recording length, weekday of the meeting, summary template and summary model, with the meetings that used the most. It counts finished work (transcribing again counts again; failures are noted but not counted), in Taiwan time. A deleted meeting's work stays counted, under its title, so the dashboard still adds up to what was charged; the purchase page lists every charge too, marking those whose meeting was deleted. Deleting an account removes both.
 
 Administrators can switch the page to any person, or to the whole site, which adds usage by person; **Admin → Users → ⋯ → View usage** opens it for one person.
 

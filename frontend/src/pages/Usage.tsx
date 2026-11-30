@@ -413,7 +413,8 @@ function TopMeetings({ r, own }: { r: UsageReport; own: boolean }) {
             {r.top.map((m, i) => (
               <tr key={m.id ?? i}>
                 <td className="usage-title">
-                  {own && m.id ? <Link to={`/m/${m.id}`}>{m.title}</Link> : (m.title ?? <span className="faint">{t("usage.titleHidden")}</span>)}
+                  {own && m.id && !m.deleted ? <Link to={`/m/${m.id}`}>{m.title}</Link> : (m.title ?? <span className="faint">{t("usage.titleHidden")}</span>)}
+                  {m.deleted && m.title != null && <span className="faint"> · {t("common.meetingDeleted")}</span>}
                 </td>
                 <td className="num">{hoursText(m.sec, locale)}</td>
                 <td className="num mono usage-opt">{m.transcriptions}</td>
