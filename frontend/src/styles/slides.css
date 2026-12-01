@@ -36,21 +36,39 @@
   margin-top: var(--space-3);
 }
 
+/* Rows of thumbnails (not one long strip): each numbered, with its time. */
 .slide-strip {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
   gap: var(--space-2);
   margin: 0;
-  padding: 2px 2px var(--space-2);
+  padding: 2px;
   list-style: none;
-  overflow-x: auto;
-  scroll-snap-type: x proximity;
-  overscroll-behavior-x: contain;
 }
 .slide-thumb {
   position: relative;
-  flex: none;
-  width: 148px;
-  scroll-snap-align: start;
+  min-width: 0;
+}
+/* While recording: the slide just kept. */
+.slide-thumb.is-newest img {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.slide-thumb-new {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.5;
+  pointer-events: none;
+}
+.slide-strip-more {
+  justify-self: start;
 }
 .slide-thumb-open {
   display: block;
@@ -113,16 +131,15 @@
 
 /* --------------------------------------------- meeting page: in the transcript */
 
-.slide-card {
+/* The slides before a paragraph: small pictures side by side, with when they appeared. */
+.slide-group {
   display: grid;
   grid-template-columns: 76px minmax(0, 1fr);
   column-gap: 16px;
   margin: var(--space-2) 0;
   padding: 0 36px 0 0;
 }
-.slide-card figcaption {
-  grid-column: 1;
-  grid-row: 1;
+.slide-group-meta {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -130,59 +147,273 @@
   padding-top: 3px;
   font-size: var(--step--2);
 }
-.slide-card-img {
-  grid-column: 2;
-  grid-row: 1;
-  justify-self: start;
+.slide-group-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.slide-mini {
+  display: grid;
+  gap: 4px;
+  width: 240px;
+  max-width: 100%;
+}
+.slide-group.is-many .slide-mini {
+  width: 168px;
+}
+.slide-mini-img {
   display: block;
-  width: min(100%, 440px);
   padding: 0;
   border: 1px solid var(--rule);
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-s);
   background: var(--surface-2);
   overflow: hidden;
   cursor: zoom-in;
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
-.slide-card-img:hover {
+.slide-mini-img:hover {
   border-color: var(--rule-strong);
   box-shadow: 0 6px 20px -12px rgb(0 0 0 / 0.35);
 }
-.slide-card-img img {
+.slide-mini-img img {
   display: block;
   width: 100%;
   height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+}
+/* The slide on screen at the playback time. */
+.slide-mini.is-current .slide-mini-img {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.slide-mini-time {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: var(--step--2);
+  cursor: pointer;
+}
+.slide-mini-time:hover {
+  color: var(--ink);
+  text-decoration: underline;
 }
 
-[data-ui="next"] .slide-card {
+[data-ui="next"] .slide-group {
   grid-template-columns: 64px minmax(0, 1fr);
   column-gap: 12px;
   padding: 0 44px 0 12px;
 }
-[data-ui="next"] .slide-card-img {
+[data-ui="next"] .slide-group-list {
   margin-left: 100px;
-  width: min(calc(100% - 100px), 440px);
-  border-radius: var(--radius-s);
 }
 @media (max-width: 720px) {
-  .slide-card,
-  [data-ui="next"] .slide-card {
+  .slide-group,
+  [data-ui="next"] .slide-group {
     grid-template-columns: 56px minmax(0, 1fr);
     column-gap: 10px;
     padding: 0 8px 0 10px;
   }
-  [data-ui="next"] .slide-card-img {
+  [data-ui="next"] .slide-group-list {
     margin-left: 0;
-    width: 100%;
+  }
+  .slide-group.is-many .slide-mini {
+    width: calc(50% - 5px);
+  }
+}
+
+/* --------------------------------------------- meeting page: all slides in a row */
+
+/* In the sticky transcript toolbar, as its own row. */
+.transcript-tools {
+  flex-wrap: wrap;
+}
+.transcript-tools > .slides-overview {
+  flex-basis: 100%;
+  /* Its row of slides scrolls inside it rather than widening the toolbar. */
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 0 4px;
+}
+.slides-overview {
+  margin: 0 0 var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+}
+.slides-overview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: var(--step--1);
+  text-align: left;
+  cursor: pointer;
+}
+.slides-overview-head svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.slides-overview-chevron {
+  margin-left: auto;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.slides-overview.is-open .slides-overview-chevron {
+  transform: rotate(180deg);
+}
+.slides-overview-list {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 2px 12px 12px;
+  list-style: none;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+}
+.slides-overview-list > li {
+  position: relative;
+  flex: none;
+  width: 112px;
+  scroll-snap-align: start;
+}
+.slides-overview-thumb {
+  display: block;
+  position: relative;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  overflow: hidden;
+  cursor: pointer;
+}
+.slides-overview-thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+}
+.slides-overview-time {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: rgb(0 0 0 / 0.62);
+  color: #fff;
+  font-size: 0.68rem;
+  line-height: 1.5;
+}
+.slides-overview-list > li.is-current .slides-overview-thumb {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.slides-overview-zoom {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  cursor: zoom-in;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.slides-overview-zoom svg {
+  width: 13px;
+  height: 13px;
+}
+.slides-overview-list > li:hover .slides-overview-zoom,
+.slides-overview-zoom:focus-visible {
+  opacity: 1;
+}
+/* No hover on a touch screen: the button is always there. */
+@media (hover: none) {
+  .slides-overview-zoom {
+    opacity: 0.85;
   }
 }
 
 /* The viewer: the slide fills the height between the dialog's head and foot. */
 .slide-viewer {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   gap: 8px;
   min-height: 0;
+}
+/* Every slide, small, to go straight to one; the one shown is marked. */
+.slide-viewer-strip {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 2px 4px;
+  list-style: none;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.slide-viewer-strip > li {
+  flex: none;
+  width: 96px;
+}
+.slide-viewer-strip button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.slide-viewer-strip img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  opacity: 0.72;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.slide-viewer-strip button:hover img {
+  opacity: 1;
+}
+.slide-viewer-strip > li.is-current img {
+  opacity: 1;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.slide-viewer-strip-label {
+  font-size: 0.68rem;
+  color: var(--ink-3);
+  text-align: left;
+}
+.slide-viewer-strip > li.is-current .slide-viewer-strip-label {
+  color: var(--ink);
+}
+@media (max-width: 640px) {
+  .slide-viewer-strip > li {
+    width: 72px;
+  }
 }
 .slide-viewer-hint {
   margin: 0;

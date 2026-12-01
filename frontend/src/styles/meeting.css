@@ -1339,6 +1339,46 @@
   font-weight: 700;
   filter: brightness(1.3);
 }
+.waveform-hover-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+/* Over a stretch with a slide on screen: the slide above the time. */
+.waveform-hover.has-slide {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 4px;
+}
+.waveform-hover.has-slide img {
+  display: block;
+  width: 176px;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  border-radius: calc(var(--radius-s) - 2px);
+  background: #000;
+}
+.waveform-hover.has-slide .waveform-hover-line {
+  padding: 0 4px 2px;
+}
+/* A small mark at the top of the bar where each slide appeared. */
+.waveform-slides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.waveform-slides > span {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 9px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--accent);
+  opacity: 0.75;
+}
 
 @media (max-width: 760px) {
   :root {

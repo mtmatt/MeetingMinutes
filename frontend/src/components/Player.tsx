@@ -7,6 +7,7 @@ import { useI18n } from "../i18n";
 import { clock } from "../lib/format";
 import { usePlayer } from "../lib/player";
 import { Menu } from "./Menu";
+import { currentSlideIndex, slideUrl } from "./MeetingSlides";
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
 
@@ -214,6 +215,22 @@ function Waveform({ meeting }: { meeting: MeetingDetail }) {
     return { x, t: (x / rect.width) * total };
   };
 
+  // Slide changes: a mark on the bar for each, the slide on screen in the hover box, and a press
+  // near a mark goes to the moment the slide changed.
+  const slides = meeting.slides ?? [];
+  const SNAP_PX = 6;
+  const nearSlide = (x: number) => {
+    const w = wrapRef.current?.clientWidth ?? 0;
+    if (!w) return null;
+    let best: { at: number; d: number } | null = null;
+    for (const sl of slides) {
+      const d = Math.abs((sl.at / total) * w - x);
+      if (d <= SNAP_PX && (!best || d < best.d)) best = { at: sl.at, d };
+    }
+    return best?.at ?? null;
+  };
+  const hoverSlide = hover ? slides[currentSlideIndex(slides, nearSlide(hover.x) ?? hover.t)] ?? null : null;
+
   const hoverSpeaker = useMemo(() => {
     if (!hover) return null;
     const idx = segmentAt(meeting.segments, hover.t);
@@ -227,7 +244,8 @@ function Waveform({ meeting }: { meeting: MeetingDetail }) {
       className="waveform"
       onPointerDown={(e) => {
         (e.target as Element).setPointerCapture?.(e.pointerId);
-        seek(timeAt(e).t);
+        const p = timeAt(e);
+        seek(nearSlide(p.x) ?? p.t);
       }}
       onPointerMove={(e) => {
         const p = timeAt(e);
@@ -244,14 +262,27 @@ function Waveform({ meeting }: { meeting: MeetingDetail }) {
       tabIndex={-1}
     >
       <canvas ref={canvasRef} />
+      {slides.length > 0 && (
+        <div className="waveform-slides" aria-hidden="true">
+          {slides.map((sl) => (
+            <span key={sl.id} style={{ left: `${(sl.at / total) * 100}%` }} />
+          ))}
+        </div>
+      )}
       {hover && (
-        <div className="waveform-hover" style={{ left: hover.x }}>
-          <span className="mono">{clock(hover.t)}</span>
-          {hoverSpeaker && (
-            <span className="waveform-hover-spk" style={{ color: `color-mix(in oklab, var(--spk-${hoverSpeaker.color % 10}) var(--spk-text), var(--ink))` }}>
-              {hoverSpeaker.name}
-            </span>
-          )}
+        <div
+          className={`waveform-hover ${hoverSlide ? "has-slide" : ""}`}
+          style={{ left: hoverSlide ? Math.min(Math.max(hover.x, 92), (wrapRef.current?.clientWidth ?? 0) - 92) : hover.x }}
+        >
+          {hoverSlide && <img src={slideUrl(meeting.id, hoverSlide.id)} alt="" width={hoverSlide.width} height={hoverSlide.height} />}
+          <span className="waveform-hover-line">
+            <span className="mono">{clock(nearSlide(hover.x) ?? hover.t)}</span>
+            {hoverSpeaker && (
+              <span className="waveform-hover-spk" style={{ color: `color-mix(in oklab, var(--spk-${hoverSpeaker.color % 10}) var(--spk-text), var(--ink))` }}>
+                {hoverSpeaker.name}
+              </span>
+            )}
+          </span>
         </div>
       )}
     </div>
