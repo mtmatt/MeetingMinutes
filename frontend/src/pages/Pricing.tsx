@@ -20,7 +20,7 @@ export function PricingPage() {
   useForceNewUi();
   const { t } = useI18n();
   const { user, registration, helpContact } = useAuth();
-  const q = useQuery({ queryKey: ["pricing"], queryFn: api.pricing, retry: false });
+  const q = useQuery({ queryKey: ["pricing"], queryFn: api.pricing, retry: false, refetchOnWindowFocus: true });
   const p = q.data;
   const contact = p?.contact ?? helpContact;
   const seller = p?.seller ?? null;

@@ -34,6 +34,7 @@ import { OriginHandoff } from "./components/OriginHandoff";
 import { ToastProvider } from "./components/Toast";
 import { I18nProvider } from "./i18n";
 import { AuthProvider } from "./lib/auth";
+import { listenForSalesChanges } from "./lib/billing";
 import { ApiError } from "./api/client";
 import { prefetchPageData } from "./lib/prefetch";
 
@@ -51,6 +52,9 @@ installImeGuard();
 
 preloadPages(window.location.pathname);
 prefetchPageData(queryClient, window.location.pathname);
+
+// Admin → Sales saved in another tab: what is on sale is read again here too.
+listenForSalesChanges(queryClient);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
