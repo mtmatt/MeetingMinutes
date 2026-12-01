@@ -14,13 +14,28 @@ export interface DataPractice {
   summaryVendor: string | null;
 }
 
+/** A plan on sale, as the admin page holds it. */
+export interface TermsPlan {
+  name?: string;
+  points: number;
+  price: number;
+  validDays: number;
+}
+
 export function termsTemplate(
   locale: "en" | "zh-TW",
   rates: { perMinute: number; perKInput: number; perKOutput: number },
-  noExpiry = false,
+  plans: TermsPlan[] = [],
   data: DataPractice = { retentionDays: null, videoAudioOnly: true, summaryVendor: null },
 ): string {
   const n = (x: number) => String(Number(x.toFixed(4)));
+  const ok = plans.filter((p) => p.points > 0 && p.price > 0 && p.validDays > 0);
+  const enPlans = ok.length
+    ? ok.map((p) => `- ${p.name?.trim() || `${p.validDays}-day plan`}: NT$${p.price.toLocaleString("en")}, ${p.points.toLocaleString("en")} units to use within ${p.validDays} days.`).join("\n")
+    : "- 【plan name】: NT$【price】, 【allowance】 units to use within 【days】 days.";
+  const zhPlans = ok.length
+    ? ok.map((p) => `- ${p.name?.trim() || `${p.validDays} 天方案`}：新台幣 ${p.price.toLocaleString("en")} 元，${p.validDays} 天內可使用 ${p.points.toLocaleString("en")} 額度。`).join("\n")
+    : "- 【方案名稱】：新台幣【價格】元，【天數】天內可使用【額度】額度。";
   const enData = [
     data.retentionDays
       ? `Recordings are deleted automatically ${data.retentionDays} days after they are transcribed (you may choose a shorter period in Settings); transcripts and summaries are kept until you delete the meeting.`
@@ -56,30 +71,34 @@ Last updated: 【date】
 
 ## 2. What is sold
 
-Points for this site's meeting transcription and summary service. Points pay for:
+Fixed-period plans of this site's meeting transcription and summary service. A plan lets you use the service during its period, up to the allowance it includes:
 
-- **Transcription**: ${n(rates.perMinute)} points per minute of recording, charged by the second when the transcription finishes.
-- **Summaries**: ${n(rates.perKInput)} points per 1,000 tokens the model reads and ${n(rates.perKOutput)} per 1,000 tokens it writes, charged when the summary finishes.
+${enPlans}
 
-Work that fails costs nothing. Transcribing a recording again is charged again. Rates may change; a change applies only to work started after it and is announced on this site.
+Within a plan, work uses its allowance as follows:
+
+- **Transcription**: ${n(rates.perMinute)} units per minute of recording, counted by the second when the transcription finishes.
+- **Summaries**: ${n(rates.perKInput)} units per 1,000 tokens the model reads and ${n(rates.perKOutput)} per 1,000 tokens it writes, counted when the summary finishes.
+
+Work that fails uses nothing. Transcribing a recording again counts again. With several plans, the one ending first is used first. Rates may change; a change applies only to work started after it and is announced on this site.
 
 ## 3. Prices and payment
 
-Prices are in New Taiwan dollars and include tax. Payment is made on ECPay's page by card, ATM transfer or convenience-store code; this site never receives card details. Points are added as soon as ECPay confirms the payment.
+Prices are in New Taiwan dollars and include tax. Payment is made on ECPay's page by card, ATM transfer or convenience-store code; this site never receives card details. A plan starts as soon as ECPay confirms the payment.
 
-## 4. Validity
+## 4. Period of a plan
 
-${noExpiry ? "Points do not expire." : "Points 【do not expire / are valid for 【period】 from purchase】."}
+A plan runs from the day of payment to the end of its last day (Taiwan time). What is left of its allowance when it ends lapses and is not carried over. A plan does not renew by itself, and it cannot be transferred, exchanged for money or used for anything but this service.
 
 ## 5. Withdrawal and refunds
 
-Points are digital content provided online and delivered at once. Under the Regulations Governing Reasonable Exceptions to the Application of the Right of Withdrawal in Distance Sales, **by agreeing to these terms before paying, you agree that the 7-day withdrawal period does not apply** once the points are delivered.
+A plan is a service provided online that starts as soon as you pay. Under the Regulations Governing Reasonable Exceptions to the Application of the Right of Withdrawal in Distance Sales, **by agreeing to these terms before paying, you agree that the 7-day withdrawal period does not apply** once the plan has started.
 
-Even so: 【for example: unused points bought within the last 【14】 days can be refunded in full on request; points already used cannot be refunded】. Ask at 【email address】 with the order number. Refunds go back through the way you paid, within 【number】 working days.
+Even so: 【for example: a plan bought within the last 【7】 days and not yet used can be refunded in full on request; a plan already used cannot be refunded】. Ask at 【email address】 with the order number. Refunds go back through the way you paid, within 【number】 working days.
 
 ## 6. Service
 
-We aim to keep the service available but cannot promise it never stops. If it stops for 【more than 【period】】 because of us, 【what you offer, e.g. a refund of unused points】.
+We aim to keep the service available but cannot promise it never stops. If it stops for 【more than 【period】】 because of us, 【what you offer, e.g. extending the plans running at the time by as long】.
 
 ${enData} More is in 【the privacy policy / link】. You are responsible for having the consent of the people you record.
 
@@ -100,30 +119,34 @@ Contact us first at 【email address】. You may also call the consumer hotline 
 
 ## 二、販售內容
 
-本網站會議轉錄與摘要服務所使用的點數。點數用於支付：
+本網站會議轉錄與摘要服務的固定期間方案。購買方案後，您可以在方案期間內、於方案所含的使用額度內使用本服務：
 
-- **轉錄**：每分鐘錄音 ${n(rates.perMinute)} 點，依錄音秒數計算，轉錄完成時扣除。
-- **摘要**：模型每讀取 1,000 個 token 扣 ${n(rates.perKInput)} 點、每輸出 1,000 個 token 扣 ${n(rates.perKOutput)} 點，摘要完成時扣除。
+${zhPlans}
 
-處理失敗不扣點；同一段錄音重新轉錄會再次扣點。費率如有調整，只適用於調整後才開始的工作，並會在本網站公告。
+方案期間內，各項工作依下列方式使用額度：
+
+- **轉錄**：每分鐘錄音使用 ${n(rates.perMinute)} 額度，依錄音秒數計算，於轉錄完成時計算。
+- **摘要**：模型每讀取 1,000 個 token 使用 ${n(rates.perKInput)} 額度、每輸出 1,000 個 token 使用 ${n(rates.perKOutput)} 額度，於摘要完成時計算。
+
+處理失敗不使用額度；同一段錄音重新轉錄會再次計算。同時持有多個方案時，先使用最早到期的方案。費率如有調整，只適用於調整後才開始的工作，並會在本網站公告。
 
 ## 三、價格與付款
 
-價格以新台幣計價並含稅。付款在綠界科技的頁面完成，可使用信用卡、ATM 轉帳或超商代碼，本網站不會取得您的卡號。綠界確認收款後，點數立即加入您的帳戶。
+價格以新台幣計價並含稅。付款在綠界科技的頁面完成，可使用信用卡、ATM 轉帳或超商代碼，本網站不會取得您的卡號。綠界確認收款後，方案立即開始。
 
-## 四、點數效期
+## 四、方案期間
 
-${noExpiry ? "點數無使用期限。" : "點數【無使用期限／自購買日起【期間】內有效】。"}
+方案自付款當日起算，至最後一日結束（台灣時間）。方案期間結束時，未使用的額度不保留、不累積到其他方案。方案不會自動續約，亦不得轉讓、兌換現金或用於本服務以外的用途。
 
 ## 五、解除契約與退款
 
-點數屬於非以有形媒介提供、且於付款後立即提供的數位內容。依《通訊交易解除權合理例外情事適用準則》，**您於付款前勾選同意本條款，即表示同意點數提供後不適用七日解除權（猶豫期）**。
+方案屬於線上提供、且於付款後立即開始提供的服務。依《通訊交易解除權合理例外情事適用準則》，**您於付款前勾選同意本條款，即表示同意方案開始提供後不適用七日解除權（猶豫期）**。
 
-即便如此，【例如：購買後【14】日內未使用的點數，可申請全額退款；已使用的點數恕不退款】。請來信【Email】並附上訂單編號。退款將於【數字】個工作天內依原付款方式退回。
+即便如此，【例如：購買後【7】日內且尚未使用的方案，可申請全額退款；已開始使用的方案恕不退款】。請來信【Email】並附上訂單編號。退款將於【數字】個工作天內依原付款方式退回。
 
 ## 六、服務提供
 
-我們會盡力維持服務穩定，但無法保證服務永不中斷。如因可歸責於我們的原因，服務中斷【超過【期間】】，【您提供的補償，例如：退還未使用的點數】。
+我們會盡力維持服務穩定，但無法保證服務永不中斷。如因可歸責於我們的原因，服務中斷【超過【期間】】，【您提供的補償，例如：將當時進行中的方案延長相同天數】。
 
 ${zhData}其他細節請見【隱私權政策／連結】。錄音前請取得與會者的同意。
 

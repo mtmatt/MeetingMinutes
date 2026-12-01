@@ -27,7 +27,8 @@ export function duration(sec: number | null | undefined, locale: Locale): string
 }
 
 /**
- * Points, from thousandths: "42.5" ("42.5 點" with pointsText). Small amounts
+ * A plan's allowance (counted in "points" inside), from thousandths: "42.5"
+ * ("42.5 額度" with pointsText; people never see the word points). Small amounts
  * keep more decimals ("0.02" for a short summary), large ones none. Rounded
  * towards zero: a balance never looks larger than it is.
  */
@@ -43,7 +44,7 @@ export function pointsNumber(milli: number, locale: Locale, exact = false): stri
 
 export function pointsText(milli: number, locale: Locale): string {
   const n = pointsNumber(milli, locale);
-  return locale === "zh-TW" ? `${n} 點` : `${n} pts`;
+  return locale === "zh-TW" ? `${n} 額度` : `${n} units`;
 }
 
 /** What `milli` points transcribe at `perMinute`: "2.5 小時" / "40 minutes"; null when transcription is free. */

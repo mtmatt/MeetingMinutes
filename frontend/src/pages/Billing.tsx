@@ -1,20 +1,23 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ArrowRight, CheckCircle2, Clock, Coins, CreditCard, ExternalLink, Eye, FileText, Landmark, RefreshCw, Store } from "lucide-react";
+import { AlertCircle, ArrowRight, CalendarX, CheckCircle2, Clock, Coins, CreditCard, ExternalLink, Eye, FileText, Landmark, RefreshCw, Store } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "../api/client";
-import type { BillingInfo, CreditPackage, LedgerEntry, Order } from "../api/types";
+import type { BillingInfo, CreditPackage, LedgerEntry, Order, PlanGrant } from "../api/types";
 import { useToast } from "../components/Toast";
 import { useI18n } from "../i18n";
 import { useAuth } from "../lib/auth";
 import { paymentKind, submitCheckout, useBilling } from "../lib/billing";
 import { METHOD_LABEL, PackageCard, Pitch, Rates } from "../components/Pricing";
+import { SellerLine } from "../components/Seller";
 import { TYPICAL_HOUR, clock, dateTime, meetingTimeFor, pointsNumber, pointsPerMeetingHour, pointsText, twd } from "../lib/format";
 
+const DAY = 86_400_000;
+
 /**
- * Prepaid points: the balance and what it pays for, the packages on sale (paid on ECPay's page),
- * orders waiting for an ATM transfer or a convenience-store payment, and every
- * purchase and transcription that changed the balance.
+ * Service plans: what the person's plans have left and when each ends, the plans on sale (paid
+ * on ECPay's page), orders waiting for an ATM transfer or a convenience-store payment, and
+ * every purchase, use and lapse that changed what is left.
  */
 export function BillingPage() {
   const { t } = useI18n();
@@ -28,7 +31,7 @@ export function BillingPage() {
   const b = billing.data;
   const prepaid = user?.billing === "prepaid";
   // An administrator whose own account is free can look at the page as a buyer sees it
-  // (a new account with no points; buying turned off).
+  // (a new account with no plan; buying turned off).
   const canPreview = !prepaid && user?.role === "admin";
   const preview = canPreview && params.get("preview") === "1";
 
@@ -55,7 +58,7 @@ export function BillingPage() {
               {t("billing.previewEnd")}
             </Link>
           </div>
-          <Balance b={{ ...b, balance: 0, held: 0, available: 0 }} />
+          <Balance b={{ ...b, balance: 0, held: 0, available: 0, plans: [] }} />
           <Packages b={b} preview />
         </>
       ) : prepaid ? (
@@ -76,6 +79,7 @@ export function BillingPage() {
         </div>
       )}
       {!preview && b.ledger.length > 0 && <History ledger={b.ledger} />}
+      <SellerLine className="billing-seller" />
     </div>
   );
 }
@@ -105,7 +109,34 @@ function Balance({ b }: { b: BillingInfo }) {
         <Rates rates={b.rates} />
         <span className="faint">{t("billing.howCharged")}</span>
       </div>
+      {b.plans.length > 0 && <Plans plans={b.plans} />}
     </section>
+  );
+}
+
+/** Each plan with something left, the one ending first first (and so used first). */
+function Plans({ plans }: { plans: PlanGrant[] }) {
+  const { t, locale } = useI18n();
+  const date = (ms: number) => new Date(ms).toLocaleDateString(locale === "zh-TW" ? "zh-TW" : "en", { timeZone: "Asia/Taipei", year: "numeric", month: "short", day: "numeric" });
+  return (
+    <div className="billing-plans">
+      <h2 className="smallcaps faint">{t("billing.plansTitle")}</h2>
+      <ul>
+        {plans.map((g) => {
+          const soon = g.expiresAt != null && g.expiresAt - Date.now() < 7 * DAY;
+          return (
+            <li key={g.id}>
+              <span className="billing-plan-name">{g.itemName ?? g.name ?? t("billing.planGranted")}</span>
+              <span className="billing-plan-left">{t("billing.planLeft", { left: pointsText(g.remaining, locale), total: pointsNumber(g.amount, locale) })}</span>
+              <span className={`billing-plan-end ${soon ? "is-soon" : ""}`}>
+                {g.expiresAt != null ? t("billing.planEnds", { date: date(g.expiresAt) }) : t("billing.planNoEnd")}
+                {soon && <span className="pill warn">{t("billing.planEndsSoon")}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -236,7 +267,7 @@ function OrderBanner({ id }: { id: string }) {
       <div className="billing-banner ok" role="status">
         <CheckCircle2 />
         <div>
-          <strong>{t("billing.paidTitle", { points: order.points.toLocaleString() })}</strong>
+          <strong>{t("billing.paidTitle", { plan: order.itemName })}</strong>
           <p>{t("billing.paidBody", { id: order.id })}</p>
         </div>
         <Link className="btn btn-sm btn-ink" to="/new">
@@ -313,7 +344,7 @@ function PaymentInstructions({ order, highlight = false }: { order: Order; highl
             </>
           )}
         </dl>
-        <p className="faint">{t("billing.instructionsNote", { points: order.points.toLocaleString() })}</p>
+        <p className="faint">{t("billing.instructionsNote")}</p>
       </div>
     </div>
   );
@@ -326,6 +357,7 @@ function History({ ledger }: { ledger: LedgerEntry[] }) {
   const what = (e: LedgerEntry): string => {
     if (e.kind === "purchase") return t("billing.purchase", { note: e.note ?? "" });
     if (e.kind === "adjust") return t("billing.adjust", { note: e.note ?? "" });
+    if (e.kind === "expire") return e.note ? t("billing.expiredNamed", { name: e.note }) : t("billing.expired");
     const q = e.quantity;
     if (e.kind === "transcription") return q?.sec != null ? t("billing.usedTranscription", { time: clock(q.sec) }) : t("billing.usage");
     return q?.input != null ? t("billing.usedSummary", { input: n(q.input), output: n(q.output ?? 0) }) : t("billing.usageSummary");
@@ -354,7 +386,7 @@ function History({ ledger }: { ledger: LedgerEntry[] }) {
                 <td className="nowrap faint">{dateTime(e.createdAt, locale)}</td>
                 <td>
                   <span className="billing-history-kind">
-                    {e.kind === "purchase" ? <Coins /> : e.kind === "transcription" ? <Clock /> : e.kind === "summary" ? <FileText /> : <RefreshCw />}
+                    {e.kind === "purchase" ? <Coins /> : e.kind === "transcription" ? <Clock /> : e.kind === "summary" ? <FileText /> : e.kind === "expire" ? <CalendarX /> : <RefreshCw />}
                     <span>
                       {(e.kind === "transcription" || e.kind === "summary") && e.title && (
                         <span className="billing-history-title">

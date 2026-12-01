@@ -45,7 +45,7 @@ import type {
   TranscribeOptions,
   User,
   VoiceOutcome,
-  VoicesState, UsageRange, UsageReport, WorkerWake, Announcement, AnnouncementList, AdminAnnouncement, AnnouncementInput, PublicPricing } from "./types";
+  VoicesState, UsageRange, UsageReport, WorkerWake, Announcement, AnnouncementList, AdminAnnouncement, AnnouncementInput, PublicPricing, SellerInfo } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -121,6 +121,8 @@ export const api = {
       needsSetup: boolean;
       user: User | null;
       helpContact: string | null;
+      /** Who sells the plans (SELLER_* on the server); null when none is set. */
+      seller?: SellerInfo | null;
       /** Transcript correction with a hosted model (null when signed out). */
       refine?: RefineInfo | null;
       /** How long the site keeps recordings after transcription (days); null: kept. */

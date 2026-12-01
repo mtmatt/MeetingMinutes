@@ -11,6 +11,7 @@ import { sweepMediaRetention } from "./services/mediaRetention";
 import { sweepTransfers } from "./services/mediaTransfer";
 import { purgeAbandonedUploads, reapStaleJobs } from "./services/meetings";
 import { billingSettings } from "./services/billingSettings";
+import { expireGrants } from "./services/credits";
 import { kick, recoverSummaries } from "./services/summarizer";
 import { recoverRefinements } from "./services/refine";
 import { seedBuiltinTemplates } from "./services/templates";
@@ -126,6 +127,11 @@ setInterval(() => {
 every(60 * 60 * 1000, "auth", () => {
   const n = purgeUnverifiedAccounts();
   if (n) console.log(`[auth] removed ${n} sign-up(s) never confirmed`);
+});
+// Plans that have ended: what they have left lapses.
+every(60 * 60 * 1000, "billing", () => {
+  const n = expireGrants();
+  if (n) console.log(`[billing] ${n} plan(s) ended; what they had left lapsed`);
 });
 // Compactions become due as days pass; the admin page also starts them when saved.
 const sweepCompactions = () => {

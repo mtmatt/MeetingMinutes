@@ -157,26 +157,29 @@ export function resetMail(to: string, link: string, locale: MailLocale, username
 export function receiptMail(
   to: string,
   locale: MailLocale,
-  order: { id: string; points: number; amount: number; method: string | null },
+  order: { id: string; itemName: string; points: number; amount: number; method: string | null; expiresAt: number | null },
   balancePoints: number,
   link: string,
 ): Mail {
-  // To a tenth of a point, rounded down, as the site shows it.
-  const balance = (Math.floor(balancePoints * 10 + 1e-6) / 10).toLocaleString(locale === "en" ? "en-US" : "zh-TW");
+  // To a tenth, rounded down, as the site shows it.
+  const nf = locale === "en" ? "en-US" : "zh-TW";
+  const balance = (Math.floor(balancePoints * 10 + 1e-6) / 10).toLocaleString(nf);
   const method = paymentMethodName(order.method, locale);
+  // The plan's last day, in Taiwan.
+  const until = order.expiresAt != null ? new Date(order.expiresAt).toLocaleDateString(nf, { timeZone: "Asia/Taipei", year: "numeric", month: "long", day: "numeric" }) : null;
   if (locale === "en") {
     return {
       to,
       links: [link],
-      subject: `${SITE}: payment received (${order.points} points)`,
-      text: `Thank you. Your payment was received.\n\nOrder: ${order.id}\nAmount: NT$${order.amount}${method ? `\nPaid by: ${method}` : ""}\nAdded: ${order.points} points\nBalance now: ${balance} points\n\nYour purchases and usage: ${link}`,
+      subject: `${SITE}: payment received (${order.itemName})`,
+      text: `Thank you. Your payment was received and your plan has started.\n\nOrder: ${order.id}\nPlan: ${order.itemName}\nAmount: NT$${order.amount}${method ? `\nPaid by: ${method}` : ""}\nAllowance: ${order.points.toLocaleString(nf)}${until ? `\nUse it by: ${until} (what is left then lapses)` : ""}\nAllowance left in all your plans: ${balance}\n\nYour plans and usage: ${link}`,
     };
   }
   return {
     to,
     links: [link],
-    subject: `${SITE}：付款完成（${order.points} 點）`,
-    text: `感謝購買，款項已收到。\n\n訂單編號：${order.id}\n金額：新台幣 ${order.amount} 元${method ? `\n付款方式：${method}` : ""}\n加值：${order.points} 點\n目前餘額：${balance} 點\n\n購買與使用紀錄：${link}`,
+    subject: `${SITE}：付款完成（${order.itemName}）`,
+    text: `感謝購買，款項已收到，方案已經開始。\n\n訂單編號：${order.id}\n方案：${order.itemName}\n金額：新台幣 ${order.amount} 元${method ? `\n付款方式：${method}` : ""}\n方案額度：${order.points.toLocaleString(nf)}${until ? `\n使用期限：${until}（到期未使用的額度不保留）` : ""}\n所有方案剩餘額度：${balance}\n\n方案與使用紀錄：${link}`,
   };
 }
 

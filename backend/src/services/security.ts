@@ -296,8 +296,8 @@ function react(kind: EventKind, ip: string, username: string, input: EventInput)
     alert(`payment:${ip}`, {
       subject: `Forged payment notification from ${ip}`,
       zh: `收到偽造的付款通知（${ip}）`,
-      body: `A payment notification from ${ip} did not carry ECPay's signature and was refused. No points were added. If this comes from ECPay itself, check ECPAY_HASH_KEY and ECPAY_HASH_IV. ${input.detail ?? ""}`,
-      bodyZh: `來自 ${ip} 的付款通知沒有綠界的有效簽章，已拒絕，沒有加值任何點數。如果來源是綠界本身，請檢查 ECPAY_HASH_KEY 與 ECPAY_HASH_IV。${input.detail ?? ""}`,
+      body: `A payment notification from ${ip} did not carry ECPay's signature and was refused. No plan was started. If this comes from ECPay itself, check ECPAY_HASH_KEY and ECPAY_HASH_IV. ${input.detail ?? ""}`,
+      bodyZh: `來自 ${ip} 的付款通知沒有綠界的有效簽章，已拒絕，沒有開通任何方案。如果來源是綠界本身，請檢查 ECPAY_HASH_KEY 與 ECPAY_HASH_IV。${input.detail ?? ""}`,
     });
   }
   if (kind === "account" && input.detail?.startsWith("admin granted")) {

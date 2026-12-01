@@ -6,6 +6,7 @@ import { ApiError, api } from "../api/client";
 import { apiErrorMessage } from "../lib/errors";
 import { Seal, Wordmark } from "../components/Seal";
 import { PublicAnnouncements } from "../components/Announcements";
+import { SellerLine } from "../components/Seller";
 import { useI18n } from "../i18n";
 import { useAuth } from "../lib/auth";
 import { useForceNewUi } from "../lib/newUi";
@@ -84,6 +85,7 @@ function AuthFooter() {
         </a>
       )}
       {email && <a href={`mailto:${email}`}>{t("pricing.contactTitle")}</a>}
+      <SellerLine className="auth-seller" />
     </footer>
   );
 }
