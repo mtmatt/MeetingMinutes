@@ -100,8 +100,9 @@ export function SlidesOverview({ meeting, onOpen }: { meeting: MeetingDetail; on
   const slides = meeting.slides ?? [];
   const long = (meeting.durationSec ?? 0) >= 3600;
   const current = currentSlideIndex(slides, time);
-  // Open unless chosen otherwise; on a phone it starts folded (the toolbar it sits in stays on screen).
-  const [open, setOpen] = useState(() => readFlag(OVERVIEW_KEY, !window.matchMedia?.("(max-width: 640px)").matches));
+  // Open unless chosen otherwise; on a phone or a short window it starts folded (the toolbar it sits
+  // in stays on screen, and with the player below it would leave little room for the transcript).
+  const [open, setOpen] = useState(() => readFlag(OVERVIEW_KEY, !window.matchMedia?.("(max-width: 640px), (max-height: 819px)").matches));
   const listRef = useRef<HTMLOListElement>(null);
 
   // The slide on screen stays in view in the row (the row scrolls, never the page).

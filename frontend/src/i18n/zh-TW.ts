@@ -938,7 +938,6 @@ export const zhTW: Dict = {
     zoomIn: "放大（+）",
     zoomOut: "縮小（-）",
     zoomFit: "符合視窗（0）",
-    zoomHint: "點一下放大該處，再點一下還原；也可以用滾輪或兩指縮放，放大後拖曳移動。",
     deleteTitle: "刪除這張畫面？",
     deleteBody: "之後寫的摘要不會再讀它；已寫好的摘要不受影響。",
     deleted: "已刪除畫面",
