@@ -5,7 +5,7 @@ import { requireUser } from "../auth/middleware";
 import { RateLimiter } from "../auth/ratelimit";
 import { db } from "../db";
 import { httpError } from "../lib/util";
-import { availableCredits, heldCredits, ledger, publicLedgerEntry } from "../services/credits";
+import { activeGrants, availableCredits, heldCredits, ledger, publicGrant, publicLedgerEntry } from "../services/credits";
 import { billingSettings } from "../services/billingSettings";
 import {
   applyPaymentInfo,
@@ -30,7 +30,7 @@ const orderLimiter = new RateLimiter(20, 60 * 60 * 1000);
 const queryLimiter = new RateLimiter(30, 60 * 60 * 1000);
 
 /**
- * Points are on sale. With the real shop, only once PUBLIC_URL is an https
+ * Plans are on sale. With the real shop, only once PUBLIC_URL is an https
  * address: the addresses ECPay posts results to are then never taken from a
  * request (its Host header, or plain http behind a proxy). The admin page says so.
  */
@@ -41,7 +41,7 @@ export function billingOpen(): boolean {
 export const billingRoutes = new Hono<AppEnv>();
 billingRoutes.use(requireUser);
 
-/** The person's balance, what is for sale, and their purchases and usage. */
+/** The person's plans and what they have left, what is for sale, and their purchases and usage. */
 billingRoutes.get("/", (c) => {
   const user = c.get("user");
   const s = billingSettings();
@@ -50,18 +50,19 @@ billingRoutes.get("/", (c) => {
     .all({ u: user.id });
   return c.json({
     billing: user.billing,
-    // Thousandths of a point.
+    // Allowance left in all plans, in thousandths.
     balance: user.credits,
+    // Each plan with something left, the one ending first first.
+    plans: activeGrants(user.id).map(publicGrant),
     held: heldCredits(user.id),
     available: user.billing === "prepaid" ? availableCredits(user.id) : null,
-    // Points per minute of recording and per thousand summary tokens read and written.
+    // Allowance used per minute of recording and per thousand summary tokens read and written.
     rates: s.rates,
     onSale: billingOpen(),
     // ECPay's test system: nothing is really charged.
     testMode: config.ecpay.mode === "stage",
     packages: s.packages,
     methods: s.methods,
-    noExpiry: s.noExpiry,
     // Where the terms of sale are read ("/terms" on this site, or an outside address); buying needs them agreed to.
     termsUrl: termsLink(),
     orders: orders.map(publicOrder),
@@ -72,18 +73,18 @@ billingRoutes.get("/", (c) => {
 /** Start buying a package: the order, and the signed form the browser posts to ECPay. */
 billingRoutes.post("/orders", async (c) => {
   const user = c.get("user");
-  if (!billingOpen()) httpError(409, "Points are not on sale on this site.", "billing_closed");
+  if (!billingOpen()) httpError(409, "Plans are not on sale on this site.", "billing_closed");
   if (user.billing !== "prepaid") httpError(409, "This account is not charged for transcription.", "not_prepaid");
   const input = await body(
     c,
     z.object({ packageId: z.string().max(40), locale: z.enum(["en", "zh-TW"]).nullable().default(null), acceptTerms: z.boolean().default(false) }),
     SMALL_JSON_LIMIT_BYTES,
   );
-  // With terms of sale, the buyer agrees to them (and to the points being delivered at once) before paying.
+  // With terms of sale, the buyer agrees to them (and to the plan starting at once) before paying.
   const terms = termsLink();
   if (terms && !input.acceptTerms) httpError(422, "Agree to the terms of sale first.", "terms_required");
   const pkg = billingSettings().packages.find((p) => p.id === input.packageId);
-  if (!pkg) httpError(404, "That package is no longer offered.", "not_found");
+  if (!pkg) httpError(404, "That plan is no longer offered.", "not_found");
   const retry = orderLimiter.check(user.id);
   if (retry) httpError(429, `Too many orders. Try again in ${Math.ceil(retry / 60)} min.`, "rate_limited");
   orderLimiter.hit(user.id);

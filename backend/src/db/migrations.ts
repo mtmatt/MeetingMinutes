@@ -588,4 +588,50 @@ export const migrations: string[] = [
     WHERE l.kind IN ('transcription', 'summary') AND l.delta < 0 AND l.meeting_id IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM meetings m WHERE m.id = l.meeting_id);
   `,
+  // 25: plans, not points. Each purchase is a grant with its own end (expires_at: the end of the
+  // plan's last day); work uses the grant that ends first, and what is left of a grant when it
+  // ends lapses ('expire' in the ledger). users.credits stays the sum of what grants have left
+  // (less any debt), so everything that reads a balance is unchanged. Balances from before are
+  // one grant that does not end (as are grants an administrator gives by hand).
+  `
+  CREATE TABLE credit_grants (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    amount      INTEGER NOT NULL,
+    remaining   INTEGER NOT NULL,
+    order_id    TEXT,
+    package_id  TEXT,
+    name        TEXT,
+    expires_at  INTEGER,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX credit_grants_user ON credit_grants(user_id, remaining);
+  CREATE INDEX credit_grants_expiry ON credit_grants(expires_at) WHERE remaining > 0;
+  INSERT INTO credit_grants (user_id, amount, remaining, expires_at, created_at)
+    SELECT id, credits, credits, NULL, updated_at FROM users WHERE credits > 0;
+
+  ALTER TABLE payment_orders ADD COLUMN valid_days INTEGER;
+  ALTER TABLE payment_orders ADD COLUMN plan_name TEXT;
+
+  CREATE TABLE credit_ledger_new (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    delta       INTEGER NOT NULL,
+    balance     INTEGER NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('purchase', 'transcription', 'summary', 'adjust', 'expire')),
+    meeting_id  TEXT,
+    title       TEXT,
+    quantity    TEXT,
+    order_id    TEXT,
+    note        TEXT,
+    created_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at  INTEGER NOT NULL
+  );
+  INSERT INTO credit_ledger_new (id, user_id, delta, balance, kind, meeting_id, title, quantity, order_id, note, created_by, created_at)
+    SELECT id, user_id, delta, balance, kind, meeting_id, title, quantity, order_id, note, created_by, created_at FROM credit_ledger;
+  DROP TABLE credit_ledger;
+  ALTER TABLE credit_ledger_new RENAME TO credit_ledger;
+  CREATE INDEX credit_ledger_user ON credit_ledger(user_id, id DESC);
+  CREATE UNIQUE INDEX credit_ledger_order ON credit_ledger(order_id) WHERE order_id IS NOT NULL;
+  `,
 ];

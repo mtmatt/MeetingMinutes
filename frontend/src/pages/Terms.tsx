@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../api/client";
 import { PublicHeader } from "../components/PublicHeader";
+import { SellerLine } from "../components/Seller";
 import { useI18n } from "../i18n";
 import { dateLong } from "../lib/format";
 import { useForceNewUi } from "../lib/newUi";
@@ -29,6 +30,7 @@ export function TermsPage() {
         ) : (
           <p className="muted">{t("terms.none")}</p>
         )}
+        <SellerLine className="terms-seller" />
       </main>
     </div>
   );

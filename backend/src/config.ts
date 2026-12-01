@@ -302,6 +302,15 @@ export const config = {
     .filter(Boolean),
   /** Shown on the sign-in page to people without an account or who forgot their password. */
   adminContact: str("ADMIN_CONTACT", "").trim(),
+  /**
+   * Who sells the plans, shown at the foot of the public pages (home, pricing, terms) and the
+   * purchase page: payment services ask for the email or phone the seller registered with them.
+   */
+  seller: {
+    name: str("SELLER_NAME", "").trim(),
+    email: str("SELLER_EMAIL", "").trim(),
+    phone: str("SELLER_PHONE", "").trim(),
+  },
   /** Google OAuth client ID; empty turns direct export to Google Docs off (summaries can still be copied into one). */
   googleClientId: googleClientId(),
   /** Host names requests must name; empty accepts any. See allowedHosts(). */

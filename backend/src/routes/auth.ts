@@ -82,6 +82,12 @@ function assertNewAccount(input: { username: string; password: string }) {
 }
 
 /** Public info about a model, with the model's name kept for administrators only. */
+/** The seller's name, email and phone as set in .env (SELLER_*), or null when none is. */
+export function sellerInfo(): { name: string | null; email: string | null; phone: string | null } | null {
+  const { name, email, phone } = config.seller;
+  return name || email || phone ? { name: name || null, email: email || null, phone: phone || null } : null;
+}
+
 function withoutModel<T extends { model: string | null }>(info: T, admin: boolean): T {
   return admin ? info : { ...info, model: null };
 }
@@ -93,6 +99,8 @@ authRoutes.get("/state", (c) => {
     needsSetup: countUsers() === 0,
     user: resolved ? publicUser(resolved.user) : null,
     helpContact: config.adminContact || null,
+    // Who sells the plans (for the foot of public pages); null when none is set.
+    seller: sellerInfo(),
     // How long the site keeps recordings after transcription (days; null: kept). People may choose shorter.
     mediaRetentionDays: siteRetentionDays(),
     // Lets the upload page reject an oversized file before sending anything.
@@ -141,12 +149,12 @@ authRoutes.get("/pricing", (c) => {
   return c.json({
     onSale: s.enabled && s.packages.length > 0,
     currency: "TWD",
-    packages: s.packages.map((p) => ({ id: p.id, points: p.points, price: p.price })),
+    packages: s.packages.map((p) => ({ id: p.id, points: p.points, price: p.price, validDays: p.validDays, name: p.name })),
     rates: s.rates,
     methods: s.methods,
-    noExpiry: s.noExpiry,
     termsUrl: termsLink(),
     contact: config.adminContact || null,
+    seller: sellerInfo(),
   });
 });
 

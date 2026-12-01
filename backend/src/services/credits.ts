@@ -4,14 +4,17 @@ import type { UserRow } from "../types";
 import { billingSettings, type Rates } from "./billingSettings";
 
 /**
- * Prepaid points. A prepaid account's balance (users.credits, in thousandths of
- * a point) pays for two things, at the rates an administrator sets:
+ * Service plans' allowance, counted internally in points. A prepaid account's
+ * balance (users.credits, in thousandths of a point) is what its plans have left,
+ * and pays for two things, at the rates an administrator sets:
  *
  * - transcription, by the minute of recording;
  * - summaries, by the tokens the model read (the transcript and instructions)
  *   and wrote.
  *
- * Every change is a row in credit_ledger with the balance after it.
+ * Every change is a row in credit_ledger with the balance after it. Each plan
+ * bought is a grant (credit_grants) with its own end: work uses the grant that
+ * ends first, and what a grant has left when it ends lapses (expireGrants).
  *
  * Before work is queued its cost is estimated and set aside (jobs.hold,
  * summaries.hold), so several recordings or summaries at once cannot spend the
@@ -33,7 +36,7 @@ export class CreditsError extends Error {
     readonly available: number,
     readonly needed: number,
   ) {
-    super("Not enough points.");
+    super("Not enough plan allowance.");
   }
 }
 
@@ -82,14 +85,14 @@ export function availableCredits(userId: string, exceptMeeting?: string): number
 }
 
 export function insufficient(e: CreditsError, what: "transcription" | "summary" | "refine"): never {
-  const points = (n: number) => (n / MILLI).toFixed(1);
+  const amount = (n: number) => (n / MILLI).toFixed(1);
   httpError(
     402,
     what === "transcription"
-      ? `Not enough points: this recording needs about ${points(e.needed)}, ${points(e.available)} left.`
+      ? `Not enough plan allowance: this recording needs about ${amount(e.needed)}, ${amount(e.available)} left.`
       : what === "refine"
-        ? `Not enough points: correcting this transcript needs about ${points(e.needed)}, ${points(e.available)} left.`
-        : `Not enough points: this summary needs about ${points(e.needed)}, ${points(e.available)} left.`,
+        ? `Not enough plan allowance: correcting this transcript needs about ${amount(e.needed)}, ${amount(e.available)} left.`
+        : `Not enough plan allowance: this summary needs about ${amount(e.needed)}, ${amount(e.available)} left.`,
     "insufficient_credits",
     { availableCredits: e.available, neededCredits: e.needed, what },
   );
@@ -168,7 +171,7 @@ export interface LedgerEntry {
   user_id: string;
   delta: number;
   balance: number;
-  kind: "purchase" | "transcription" | "summary" | "adjust";
+  kind: "purchase" | "transcription" | "summary" | "adjust" | "expire";
   meeting_id: string | null;
   title: string | null;
   quantity: string | null;
@@ -197,12 +200,34 @@ export function addCredits(
     orderId?: string | null;
     note?: string | null;
     createdBy?: string | null;
+    /** An addition: when it lapses (null: never), and the plan it is. */
+    grant?: { expiresAt: number | null; packageId?: string | null; name?: string | null };
   },
 ): number {
   const d = Math.round(delta);
+  const t = now();
+  if (d > 0) {
+    // A debt (work that used more than was set aside) is paid off first.
+    const before = balanceOf(userId);
+    db.query(
+      `INSERT INTO credit_grants (user_id, amount, remaining, order_id, package_id, name, expires_at, created_at)
+       VALUES ($u, $a, $r, $o, $p, $n, $e, $t)`,
+    ).run({
+      u: userId,
+      a: d,
+      r: Math.max(0, d - Math.max(0, -before)),
+      o: entry.orderId ?? null,
+      p: entry.grant?.packageId ?? null,
+      n: entry.grant?.name ?? null,
+      e: entry.grant?.expiresAt ?? null,
+      t,
+    });
+  } else if (d < 0) {
+    useGrants(userId, -d);
+  }
   const row = db
     .query<{ credits: number }, { id: string; d: number; t: number }>("UPDATE users SET credits = credits + $d, updated_at = $t WHERE id = $id RETURNING credits")
-    .get({ id: userId, d, t: now() });
+    .get({ id: userId, d, t });
   if (!row) throw new Error("No such user.");
   db.query(
     `INSERT INTO credit_ledger (user_id, delta, balance, kind, meeting_id, title, quantity, order_id, note, created_by, created_at)
@@ -218,9 +243,106 @@ export function addCredits(
     o: entry.orderId ?? null,
     note: entry.note ?? null,
     by: entry.createdBy ?? null,
-    t: now(),
+    t,
   });
   return row.credits;
+}
+
+/** Take `amount` from a person's grants, the one that ends first first (those that never end last). */
+function useGrants(userId: string, amount: number) {
+  let left = amount;
+  const grants = db
+    .query<{ id: number; remaining: number }, { u: string }>(
+      "SELECT id, remaining FROM credit_grants WHERE user_id = $u AND remaining > 0 ORDER BY expires_at IS NULL, expires_at, id",
+    )
+    .all({ u: userId });
+  const take = db.query("UPDATE credit_grants SET remaining = remaining - $n WHERE id = $id");
+  for (const g of grants) {
+    if (left <= 0) break;
+    const n = Math.min(left, g.remaining);
+    take.run({ id: g.id, n });
+    left -= n;
+  }
+  // Anything beyond what the grants hold is a debt: the balance goes below zero.
+}
+
+export interface GrantRow {
+  id: number;
+  amount: number;
+  remaining: number;
+  order_id: string | null;
+  package_id: string | null;
+  name: string | null;
+  expires_at: number | null;
+  created_at: number;
+  item_name?: string | null;
+}
+
+/** A person's plans with something left, the one ending first first. */
+export function activeGrants(userId: string): GrantRow[] {
+  return db
+    .query<GrantRow, { u: string }>(
+      `SELECT g.id, g.amount, g.remaining, g.order_id, g.package_id, g.name, g.expires_at, g.created_at, o.item_name
+         FROM credit_grants g LEFT JOIN payment_orders o ON o.id = g.order_id
+        WHERE g.user_id = $u AND g.remaining > 0 ORDER BY g.expires_at IS NULL, g.expires_at, g.id`,
+    )
+    .all({ u: userId });
+}
+
+export function publicGrant(g: GrantRow) {
+  return {
+    id: g.id,
+    amount: g.amount,
+    remaining: g.remaining,
+    packageId: g.package_id,
+    name: g.name,
+    // What was bought ("會議紀錄服務方案（30 天）"); null for allowance given by an administrator or from before plans.
+    itemName: g.item_name ?? null,
+    orderId: g.order_id,
+    expiresAt: g.expires_at,
+    createdAt: g.created_at,
+  };
+}
+
+/** Taiwan is UTC+8 all year. */
+const TZ = 8 * 3_600_000;
+const DAY = 86_400_000;
+
+/** When a plan of `days` bought at `t` ends: the last moment of that many days later, Taiwan time. */
+export function planEnd(t: number, days: number): number {
+  return Math.floor((t + TZ) / DAY + days + 1) * DAY - TZ - 1;
+}
+
+/**
+ * Let what plans have left lapse once they end. A person with work under way
+ * keeps theirs until it is done (its cost was set aside from them), and the
+ * next sweep takes it. Returns how many grants lapsed.
+ */
+export function expireGrants(t = now()): number {
+  const due = db
+    .query<{ id: number; user_id: string; remaining: number; name: string | null; package_id: string | null }, { t: number }>(
+      "SELECT id, user_id, remaining, name, package_id FROM credit_grants WHERE remaining > 0 AND expires_at IS NOT NULL AND expires_at <= $t ORDER BY expires_at, id",
+    )
+    .all({ t });
+  let n = 0;
+  const busy = new Map<string, boolean>();
+  for (const g of due) {
+    if (!busy.has(g.user_id)) busy.set(g.user_id, heldCredits(g.user_id) > 0);
+    if (busy.get(g.user_id)) continue;
+    db.transaction(() => {
+      const res = db.query("UPDATE credit_grants SET remaining = 0 WHERE id = $id AND remaining = $r").run({ id: g.id, r: g.remaining });
+      if (res.changes === 0) return;
+      const row = db
+        .query<{ credits: number }, { id: string; d: number; t: number }>("UPDATE users SET credits = credits - $d, updated_at = $t WHERE id = $id RETURNING credits")
+        .get({ id: g.user_id, d: g.remaining, t });
+      if (!row) return;
+      db.query(
+        `INSERT INTO credit_ledger (user_id, delta, balance, kind, note, created_at) VALUES ($u, $d, $b, 'expire', $note, $t)`,
+      ).run({ u: g.user_id, d: -g.remaining, b: row.credits, note: g.name ?? g.package_id ?? null, t });
+      n++;
+    })();
+  }
+  return n;
 }
 
 export function ledger(userId: string, limit = 50): LedgerEntry[] {

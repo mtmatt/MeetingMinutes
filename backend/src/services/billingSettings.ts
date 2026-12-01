@@ -3,10 +3,17 @@ import { readSetting, settingMeta, writeSetting } from "./settingsStore";
 import { parseJson } from "../lib/util";
 
 /**
- * Selling points, as an administrator sets it up on the admin page: whether
- * people may create their own accounts, what transcription and summaries cost
- * in points, the packages of points on sale, and how they may be paid. ECPay's
- * shop keys stay in the server's environment (ECPAY_*), never here.
+ * Selling service plans, as an administrator sets it up on the admin page:
+ * whether people may create their own accounts, what transcription and
+ * summaries use of a plan's allowance, the plans on sale, and how they may be
+ * paid. ECPay's shop keys stay in the server's environment (ECPAY_*), never here.
+ *
+ * A plan is a period of the service with an allowance to use in it (a plan of
+ * 30 days with 500 of allowance: about six hours of meetings, summaries
+ * included). What is left when the period ends lapses: a plan is not a stored
+ * balance, and payment services do not take those (ECPay calls them points and
+ * refuses them). Internally the allowance is still counted in "points"
+ * (users.credits, credit_ledger); people never see that word.
  */
 
 const KEY = "billing";
@@ -17,9 +24,14 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const packageSchema = z.object({
   id: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,23}$/, "Package ids are 1-24 lower-case letters, digits or dashes."),
+  /** The allowance the plan includes. */
   points: z.number().int().min(1).max(1_000_000),
   /** New Taiwan dollars, tax included. */
   price: z.number().int().min(1).max(200_000),
+  /** Days the plan lasts from payment (to the end of that day, Taiwan time); what is left then lapses. */
+  validDays: z.number().int().min(1).max(366).default(30),
+  /** Shown to buyers ("標準方案"); empty: named by its period. */
+  name: z.string().trim().max(30).default(""),
 });
 export type CreditPackage = z.infer<typeof packageSchema>;
 
@@ -40,25 +52,22 @@ export const billingSettingsSchema = z
     rates: ratesSchema,
     packages: z.array(packageSchema).max(8),
     methods: z.array(z.enum(PAYMENT_METHODS)).min(1),
-    /** Points never expire: said on the purchase page (and filled in by the terms template). */
-    noExpiry: z.boolean().default(false),
     /** Terms of sale and refund policy, linked on the purchase page. */
     termsUrl: z.union([z.literal(""), z.url({ protocol: /^https?$/ }).max(500)]),
   })
   .refine((s) => new Set(s.packages.map((p) => p.id)).size === s.packages.length, { message: "Package ids must differ.", path: ["packages"] })
-  .refine((s) => !s.enabled || s.packages.length > 0, { message: "Add at least one package before putting points on sale.", path: ["packages"] });
+  .refine((s) => !s.enabled || s.packages.length > 0, { message: "Add at least one plan before putting plans on sale.", path: ["packages"] });
 export type BillingSettings = z.infer<typeof billingSettingsSchema>;
 
 export function defaultBillingSettings(): BillingSettings {
-  // Defaults to adjust: about NT$1 a point sells an hour of recording for 60 points, and an
-  // hour's summary (some 30,000 tokens read, 8,000 written) for about 7.
+  // Defaults to adjust: an hour of recording uses 60 of a plan's allowance, and an hour's
+  // summary (some 30,000 tokens read, 8,000 written) about 7.
   return {
     registrationOpen: false,
     enabled: false,
     rates: { perMinute: 1, perKInput: 0.1, perKOutput: 0.5 },
     packages: [],
     methods: [...PAYMENT_METHODS],
-    noExpiry: false,
     termsUrl: "",
   };
 }

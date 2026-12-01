@@ -3,7 +3,7 @@ import { config } from "../config";
 import { db, now } from "../db";
 import { parseJson } from "../lib/util";
 import { findUserById } from "../auth/service";
-import { MILLI, addCredits } from "./credits";
+import { MILLI, addCredits, planEnd } from "./credits";
 import { billingSettings, PAYMENT_METHODS, type CreditPackage } from "./billingSettings";
 import { mailLocale, receiptMail, sendMailLater } from "./mail";
 
@@ -48,6 +48,18 @@ export interface OrderRow {
   /** When the buyer agreed to the terms (and to delivery at once), and which version (the terms' save time). */
   terms_accepted_at: number | null;
   terms_version: number | null;
+  /** The plan's period in days and its name, as sold (null: an order from before plans). */
+  valid_days: number | null;
+  plan_name: string | null;
+}
+
+/** "會議紀錄服務 標準方案（30 天）": what is bought, on ECPay's page, card statements and receipts. */
+export function planItemName(pkg: { name?: string; validDays: number }, locale: "en" | "zh-TW"): string {
+  // At most 200 characters, and no # (ECPay separates items with it).
+  const name = (pkg.name ?? "").replace(/#/g, "").trim();
+  return locale === "en"
+    ? `Meeting Minutes service${name ? ` ${name}` : " plan"} (${pkg.validDays} days)`
+    : `會議紀錄服務${name ? ` ${name}` : "方案"}（${pkg.validDays} 天）`;
 }
 
 /** ECPay's URL encoding: .NET's HttpUtility.UrlEncode, lower-cased. */
@@ -115,11 +127,10 @@ function ourShop(order: OrderRow): boolean {
 export function createOrder(userId: string, pkg: CreditPackage, locale: "en" | "zh-TW", terms: { version: number | null } | null = null): OrderRow {
   const id = orderId();
   const t = now();
-  // Shown on ECPay's page and on card statements (at most 200 characters, no # which ECPay uses to separate items).
-  const itemName = locale === "en" ? `Meeting Minutes ${pkg.points} points` : `會議紀錄點數 ${pkg.points} 點`;
+  const itemName = planItemName(pkg, locale);
   db.query(
-    `INSERT INTO payment_orders (id, user_id, package_id, points, amount, item_name, status, mode, merchant_id, created_at, updated_at, terms_accepted_at, terms_version)
-     VALUES ($id, $u, $p, $m, $a, $name, 'pending', $mode, $mid, $t, $t, $ta, $tv)`,
+    `INSERT INTO payment_orders (id, user_id, package_id, points, amount, item_name, status, mode, merchant_id, created_at, updated_at, terms_accepted_at, terms_version, valid_days, plan_name)
+     VALUES ($id, $u, $p, $m, $a, $name, 'pending', $mode, $mid, $t, $t, $ta, $tv, $days, $plan)`,
   ).run({
     id,
     u: userId,
@@ -132,6 +143,8 @@ export function createOrder(userId: string, pkg: CreditPackage, locale: "en" | "
     t,
     ta: terms ? t : null,
     tv: terms?.version ?? null,
+    days: pkg.validDays,
+    plan: pkg.name || null,
   });
   return getOrder(id)!;
 }
@@ -167,7 +180,7 @@ export type ApplyOutcome = "paid" | "already_paid" | "pending" | "failed" | "ign
 
 /**
  * Apply a signed result from ECPay (notification, browser return, or query).
- * Adds the order's points the first time it is reported paid.
+ * Starts the order's plan (adds its allowance, ending with the plan) the first time it is reported paid.
  */
 export function applyResult(fields: Record<string, string>, source: "notify" | "result" | "query", base: string | null = config.publicUrl || null): { outcome: ApplyOutcome; order: OrderRow | null; reason?: string } {
   const order = getOrder(fields.MerchantTradeNo ?? "");
@@ -177,12 +190,12 @@ export function applyResult(fields: Record<string, string>, source: "notify" | "
   const paid = source === "query" ? fields.TradeStatus === "1" : fields.RtnCode === "1";
   const amount = Number(source === "query" ? fields.TradeAmt : (fields.TradeAmt ?? fields.TotalAmount));
   if (paid && amount !== order.amount) {
-    console.error(`[ecpay] order ${order.id}: paid NT$${amount}, expected NT$${order.amount}; not adding points`);
+    console.error(`[ecpay] order ${order.id}: paid NT$${amount}, expected NT$${order.amount}; not starting the plan`);
     return { outcome: "ignored", order, reason: "amount mismatch" };
   }
   // ECPay's test back office can "simulate" a payment; on a real shop that is not money.
   if (paid && fields.SimulatePaid === "1" && order.mode === "production") {
-    console.warn(`[ecpay] order ${order.id}: a simulated payment on the production shop; not adding points`);
+    console.warn(`[ecpay] order ${order.id}: a simulated payment on the production shop; not starting the plan`);
     return { outcome: "ignored", order, reason: "simulated payment" };
   }
   const t = now();
@@ -200,6 +213,8 @@ export function applyResult(fields: Record<string, string>, source: "notify" | "
     return { outcome: order.status === "paid" ? "already_paid" : "pending", order };
   }
   let balance: number | null = null;
+  // The plan runs from payment to the end of its last day (an order from before plans does not end).
+  const expiresAt = order.valid_days ? planEnd(t, order.valid_days) : null;
   const credited = db.transaction(() => {
     // Paid wins over an earlier failure (a second card attempt on ECPay's page).
     const res = db
@@ -210,16 +225,29 @@ export function applyResult(fields: Record<string, string>, source: "notify" | "
       .run({ id: order.id, t, tn: fields.TradeNo ?? null, pt: fields.PaymentType ?? null });
     if (res.changes === 0) return false;
     if (order.user_id) {
-      balance = addCredits(order.user_id, order.points * MILLI, { kind: "purchase", orderId: order.id, note: `NT$${order.amount}` });
+      balance = addCredits(order.user_id, order.points * MILLI, {
+        kind: "purchase",
+        orderId: order.id,
+        note: `NT$${order.amount}`,
+        grant: { expiresAt, packageId: order.package_id, name: order.plan_name },
+      });
     }
     return true;
   })();
   const updated = getOrder(order.id)!;
   if (!credited) return { outcome: "already_paid", order: updated };
-  console.log(`[ecpay] order ${order.id} paid (${source}): +${order.points} points for user ${order.user_id ?? "(deleted)"}`);
+  console.log(`[ecpay] order ${order.id} paid (${source}): plan ${order.package_id} (+${order.points}) for user ${order.user_id ?? "(deleted)"}`);
   const user = order.user_id ? findUserById(order.user_id) : null;
   if (user?.email && balance != null && base) {
-    sendMailLater(receiptMail(user.email, mailLocale(user.locale), { id: order.id, points: order.points, amount: order.amount, method: updated.payment_type }, balance / MILLI, `${base}/billing`));
+    sendMailLater(
+      receiptMail(
+        user.email,
+        mailLocale(user.locale),
+        { id: order.id, itemName: order.item_name, points: order.points, amount: order.amount, method: updated.payment_type, expiresAt },
+        balance / MILLI,
+        `${base}/billing`,
+      ),
+    );
   }
   return { outcome: "paid", order: updated };
 }
@@ -284,6 +312,8 @@ export function publicOrder(o: OrderRow) {
     id: o.id,
     packageId: o.package_id,
     points: o.points,
+    validDays: o.valid_days,
+    planName: o.plan_name,
     amount: o.amount,
     itemName: o.item_name,
     status: o.status,

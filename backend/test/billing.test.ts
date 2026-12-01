@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { config } from "../src/config";
 import { db } from "../src/db";
 import { applyPaymentInfo, applyResult, checkMacValue, getOrder, taipeiTime } from "../src/services/ecpay";
-import { addCredits, transcriptionCost } from "../src/services/credits";
+import { addCredits, planEnd, transcriptionCost } from "../src/services/credits";
 import { outbox } from "../src/services/mail";
 import { mailIpLimiter, registerLimiter } from "../src/auth/ratelimit";
 import { Client, adminClient, memberClient, waitFor, worker } from "./helpers";
@@ -217,19 +217,18 @@ describe("signing up", () => {
 
 describe("the public price list", () => {
   test("anyone can read the packages and rates in NT$, without signing in, and nothing private comes with them", async () => {
-    await openSignUp({ noExpiry: true });
+    await openSignUp();
     const res = await new Client().get("/api/auth/pricing");
     expect(res.status).toBe(200);
     const p = (await res.json()) as Record<string, unknown>;
     expect(p.onSale).toBe(true);
     expect(p.currency).toBe("TWD");
     expect(p.packages).toEqual([
-      { id: "m60", points: 60, price: 150 },
-      { id: "m300", points: 300, price: 600 },
+      { id: "m60", points: 60, price: 150, validDays: 30, name: "" },
+      { id: "m300", points: 300, price: 600, validDays: 30, name: "" },
     ]);
     expect(p.rates).toEqual({ perMinute: 1, perKInput: 0.1, perKOutput: 0.5 });
-    expect(p.noExpiry).toBe(true);
-    expect(Object.keys(p).sort()).toEqual(["contact", "currency", "methods", "noExpiry", "onSale", "packages", "rates", "termsUrl"]);
+    expect(Object.keys(p).sort()).toEqual(["contact", "currency", "methods", "onSale", "packages", "rates", "seller", "termsUrl"]);
   });
 
   test("packages show before the sale opens, marked as not on sale", async () => {
@@ -277,7 +276,12 @@ describe("buying minutes", () => {
     expect(after.balance).toBe(60_000);
     expect(after.orders[0]).toMatchObject({ id: order.id, status: "paid", paymentType: "Credit_CreditCard" });
     expect(after.ledger.filter((e: any) => e.kind === "purchase")).toHaveLength(1);
-    expect(lastMailTo("buyer@example.com").subject).toContain("payment received (60 points)");
+    // What is bought is a plan, named as one: on ECPay's page, and on the receipt.
+    expect(lastMailTo("buyer@example.com").subject).toContain("payment received (Meeting Minutes service plan (30 days))");
+    expect(after.plans).toHaveLength(1);
+    expect(after.plans[0]).toMatchObject({ amount: 60_000, remaining: 60_000, packageId: "m60", orderId: order.id });
+    // To the end of the 30th day after payment, Taiwan time.
+    expect(after.plans[0].expiresAt).toBe(planEnd(after.orders[0].paidAt, 30));
   });
 
   test("orders of the test shop, or another merchant, are left alone; payment info must match the order", async () => {
@@ -306,7 +310,9 @@ describe("buying minutes", () => {
     // The receipt says how it was paid and the balance to a tenth.
     const mail = lastMailTo("shop-buyer@example.com");
     expect(mail.text).toContain("Paid by: credit card");
-    expect(mail.text).toContain("Balance now: 60 points");
+    expect(mail.text).toContain("Allowance left in all your plans: 60");
+    expect(mail.text).toContain("Use it by: ");
+    expect(mail.text).not.toMatch(/points?/i);
 
     // And the database itself refuses a second purchase entry for one order.
     const me = ((await (await c.get("/api/me")).json()) as any).user;
@@ -592,12 +598,10 @@ describe("admin", () => {
     expect(info.ecpay).toMatchObject({ mode: "stage", merchantId: "3002607", testShop: true });
     const bad = await admin.req("PUT", "/api/admin/billing", { json: { ...info.settings, packages: [] } });
     expect(bad.status).toBe(422);
-    // "Points never expire" is off unless set, and reaches the purchase page once it is.
-    expect(info.settings.noExpiry).toBe(false);
-    const buyer = await signedUp("noexpiry");
-    expect((await admin.req("PUT", "/api/admin/billing", { json: { ...info.settings, noExpiry: true } })).status).toBe(200);
-    expect(((await (await buyer.get("/api/billing")).json()) as any).noExpiry).toBe(true);
-    expect((await admin.req("PUT", "/api/admin/billing", { json: { ...info.settings, noExpiry: false } })).status).toBe(200);
+    // Every plan has a period: 30 days unless set, at most a year.
+    expect(info.settings.packages.every((p: any) => p.validDays === 30)).toBe(true);
+    const tooLong = info.settings.packages.map((p: any) => ({ ...p, validDays: 400 }));
+    expect((await admin.req("PUT", "/api/admin/billing", { json: { ...info.settings, packages: tooLong } })).status).toBe(422);
     expect((await admin.post("/api/admin/mail/test", { to: "admin@example.com" })).status).toBe(200);
     expect(lastMailTo("admin@example.com").subject).toContain("測試信");
     const orders = (await (await admin.get("/api/admin/orders?status=paid")).json()) as any;

@@ -30,6 +30,10 @@ process.env.SUMMARY_API_MODEL = "claude-haiku-5-5";
 process.env.ANTHROPIC_API_KEY = "uicheck-not-a-real-key";
 process.env.SMTP_HOST = "smtp.example.com";
 process.env.MAIL_FROM = "minutes@example.com";
+// The seller shown at the foot of the public and purchase pages.
+process.env.SELLER_NAME = "會議紀錄工作室";
+process.env.SELLER_EMAIL = "service@example.com";
+process.env.SELLER_PHONE = "02-2345-6789";
 
 const { createApp } = await import("../backend/src/app");
 const { db, now } = await import("../backend/src/db");
@@ -62,16 +66,16 @@ saveBillingSettings(
     ...defaultBillingSettings(),
     registrationOpen: true,
     enabled: true,
-    noExpiry: true,
     packages: [
-      { id: "small", name: "入門 120 點", points: 120, price: 150 },
-      { id: "large", name: "團隊 1,200 點（附贈 10%）", points: 1320, price: 1500 },
+      { id: "p500", name: "", points: 500, price: 100, validDays: 30 },
+      { id: "p2000", name: "標準方案", points: 2000, price: 300, validDays: 90 },
+      { id: "p5000", name: "團隊方案", points: 5000, price: 600, validDays: 180 },
     ],
   } as never,
   admin0.id,
 );
 saveTerms(
-  `# 點數購買條款\n\n1. 點數用於語音轉錄與摘要，依管理員設定的費率扣除。\n2. 點數不會過期；已使用的點數不予退還。\n3. 付款由綠界科技處理，本站不會取得您的信用卡資料。\n`,
+  `# 服務方案購買條款\n\n1. 方案於期間內提供語音轉錄與摘要服務，依管理員設定的費率使用方案額度。\n2. 方案期間結束時，未使用的額度不保留；方案不得轉讓或兌換現金。\n3. 付款由綠界科技處理，本站不會取得您的信用卡資料。\n`,
   admin0.id,
 );
 createAnnouncement(
@@ -299,7 +303,9 @@ for (const v of variants) {
     e: `member-${v}@example.com`,
     t: T,
   });
-  addCredits(member.id, 87_500, { kind: "adjust", note: "歡迎點數" });
+  // Two plans: one ending in five days (shown as ending soon), and a longer one.
+  addCredits(member.id, 37_500, { kind: "purchase", note: "NT$100", grant: { expiresAt: T + 5 * DAY, name: "30 天方案" } });
+  addCredits(member.id, 50_000, { kind: "adjust", note: "試用額度", grant: { expiresAt: null } });
   const adminUser = insertUser({ username: `admin-${v}`, displayName: "系統管理員", passwordHash: hash, role: "admin" });
   const meetings = seedAccount(member.id);
   seedAccount(adminUser.id);

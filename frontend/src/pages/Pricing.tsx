@@ -23,6 +23,7 @@ export function PricingPage() {
   const q = useQuery({ queryKey: ["pricing"], queryFn: api.pricing, retry: false });
   const p = q.data;
   const contact = p?.contact ?? helpContact;
+  const seller = p?.seller ?? null;
 
   const action = user
     ? { to: "/billing", label: t("pricing.buyNow") }
@@ -104,11 +105,41 @@ export function PricingPage() {
           <p className="muted">{t("pricing.none")}</p>
         )}
 
-        {contact && (
+        {seller ? (
           <section className="pricing-section">
-            <h2>{t("pricing.contactTitle")}</h2>
-            <p>{/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact) ? <a href={`mailto:${contact}`}>{contact}</a> : contact}</p>
+            <h2>{t("pricing.sellerTitle")}</h2>
+            <dl className="pricing-seller">
+              {seller.name && (
+                <>
+                  <dt>{t("pricing.sellerName")}</dt>
+                  <dd>{seller.name}</dd>
+                </>
+              )}
+              {seller.email && (
+                <>
+                  <dt>{t("pricing.sellerEmail")}</dt>
+                  <dd>
+                    <a href={`mailto:${seller.email}`}>{seller.email}</a>
+                  </dd>
+                </>
+              )}
+              {seller.phone && (
+                <>
+                  <dt>{t("pricing.sellerPhone")}</dt>
+                  <dd>
+                    <a href={`tel:${seller.phone.replace(/[^0-9+]/g, "")}`}>{seller.phone}</a>
+                  </dd>
+                </>
+              )}
+            </dl>
           </section>
+        ) : (
+          contact && (
+            <section className="pricing-section">
+              <h2>{t("pricing.contactTitle")}</h2>
+              <p>{/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact) ? <a href={`mailto:${contact}`}>{contact}</a> : contact}</p>
+            </section>
+          )
         )}
       </main>
     </div>

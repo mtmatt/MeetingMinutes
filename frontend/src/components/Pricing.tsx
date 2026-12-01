@@ -5,10 +5,16 @@ import { meetingTimeFor, pointsPerMeetingHour, twd, twdApprox } from "../lib/for
 
 /**
  * The pieces of a price list shared by the purchase page and the public
- * pricing page: what each kind of work costs, why prepaid points, and one
- * package's card (its points, roughly how much meeting they cover, and its
- * price in NT$). `children` is the card's action.
+ * pricing page: what each kind of work uses, how plans work, and one plan's
+ * card (its name and period, its allowance and roughly how much meeting that
+ * covers, and its price in NT$). `children` is the card's action.
  */
+
+/** "標準方案", or "30 天方案" when the plan has no name. */
+export function usePlanName() {
+  const { t } = useI18n();
+  return (p: { name?: string | null; validDays: number }) => (p.name && p.name.trim()) || t("billing.planDefault", { days: p.validDays });
+}
 
 /** What each kind of work costs, in the reader's words. */
 export function Rates({ rates }: { rates: RateTable }) {
@@ -26,14 +32,14 @@ export function Rates({ rates }: { rates: RateTable }) {
 }
 
 /**
- * Why prepaid points: no subscription, pay for what is used, by the second; points that never
- * expire when the administrator says so; and the lowest price of an hour's meeting.
+ * How plans work: a fixed period that does not renew, recordings counted by the second, the
+ * plan ending first used first; and the lowest price of an hour's meeting.
  */
-export function Pitch({ b, lowest }: { b: { rates: RateTable; noExpiry: boolean }; lowest: number | null }) {
+export function Pitch({ b, lowest }: { b: { rates: RateTable }; lowest: number | null }) {
   const { t } = useI18n();
   const parts = [t("billing.pitchNoSubscription")];
   if (b.rates.perMinute > 0) parts.push(t("billing.pitchBySecond"));
-  if (b.noExpiry) parts.push(t("billing.pitchNoExpiry"));
+  parts.push(t("billing.pitchEarliestFirst"));
   return (
     <div className="billing-pitch">
       <p className="billing-pitch-points">{parts.join(t("billing.pitchSep"))}</p>
@@ -47,6 +53,7 @@ export const METHOD_LABEL: Record<PaymentMethod, "billing.methodCredit" | "billi
 
 export function PackageCard({ p, packages, rates, children }: { p: CreditPackage; packages: CreditPackage[]; rates: RateTable; children?: ReactNode }) {
   const { t, locale } = useI18n();
+  const planName = usePlanName();
   const unit = p.price / p.points;
   const cheapest = Math.min(...packages.map((x) => x.price / x.points));
   const hours = meetingTimeFor(p.points * 1000, rates, locale);
@@ -54,6 +61,7 @@ export function PackageCard({ p, packages, rates, children }: { p: CreditPackage
   const summariesPriced = rates.perKInput > 0 || rates.perKOutput > 0;
   return (
     <div className="billing-package">
+      <div className="billing-package-name">{planName(p)}</div>
       <div className="billing-package-minutes">
         <span className="billing-package-number">{p.points.toLocaleString()}</span>
         <span className="billing-package-unit">{t("billing.pointsUnit")}</span>
@@ -73,7 +81,7 @@ export function PackageCard({ p, packages, rates, children }: { p: CreditPackage
         {hourPoints > 0 && <span className="billing-package-hourly">{t("billing.perHour", { price: twdApprox((hourPoints * p.price) / p.points) })}</span>}
         {packages.length > 1 && unit === cheapest && <span className="pill ok">{t("billing.bestValue")}</span>}
       </div>
-      <div className="billing-package-point faint">{t("billing.perPoint", { price: unit.toLocaleString("en", { maximumFractionDigits: 2 }) })}</div>
+      <div className="billing-package-point faint">{t("billing.validFor", { days: p.validDays })}</div>
       {children}
     </div>
   );

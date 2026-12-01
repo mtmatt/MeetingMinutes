@@ -487,6 +487,14 @@
   order: 1;
   gap: 4px;
 }
+/* The plan's name ("30 天方案") heads the card, above its allowance. */
+[data-ui="next"] .billing-package-name {
+  order: 0;
+  font-size: var(--step--1);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+}
 [data-ui="next"] .billing-package-number {
   font-family: var(--font-sans);
   font-size: var(--step-1);

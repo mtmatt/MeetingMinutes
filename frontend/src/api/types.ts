@@ -598,9 +598,35 @@ export interface Rates {
 
 export interface CreditPackage {
   id: string;
+  /** The allowance the plan includes. */
   points: number;
   /** NT$, tax included. */
   price: number;
+  /** Days the plan lasts from payment (to the end of the last day, Taiwan time). */
+  validDays: number;
+  /** Shown to buyers; empty: named by its period. */
+  name: string;
+}
+
+/** Who sells the plans (SELLER_* on the server); shown at the foot of public pages. */
+export interface SellerInfo {
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+}
+
+/** A plan bought, with what it has left (thousandths) and when it ends (null: never). */
+export interface PlanGrant {
+  id: number;
+  amount: number;
+  remaining: number;
+  packageId: string | null;
+  name: string | null;
+  /** What was bought; null for allowance given by an administrator or from before plans. */
+  itemName: string | null;
+  orderId: string | null;
+  expiresAt: number | null;
+  createdAt: number;
 }
 
 /** The public price list: what is sold and for how much, readable without an account. */
@@ -611,16 +637,19 @@ export interface PublicPricing {
   packages: CreditPackage[];
   rates: Rates;
   methods: PaymentMethod[];
-  noExpiry: boolean;
   termsUrl: string | null;
   /** How to reach the site's administrator. */
   contact: string | null;
+  seller: SellerInfo | null;
 }
 
 export interface Order {
   id: string;
   packageId: string;
   points: number;
+  /** The plan's period and name as sold (null: an order from before plans). */
+  validDays: number | null;
+  planName: string | null;
   amount: number;
   itemName: string;
   status: "pending" | "paid" | "failed";
@@ -639,7 +668,7 @@ export interface LedgerEntry {
   id: number;
   delta: number;
   balance: number;
-  kind: "purchase" | "transcription" | "summary" | "adjust";
+  kind: "purchase" | "transcription" | "summary" | "adjust" | "expire";
   /** Null when there is no meeting, or it has been deleted (meetingDeleted). */
   meetingId: string | null;
   meetingDeleted: boolean;
@@ -653,8 +682,10 @@ export interface LedgerEntry {
 
 export interface BillingInfo {
   billing: "exempt" | "prepaid";
-  /** Thousandths of a point. */
+  /** Allowance left in all plans, in thousandths. */
   balance: number;
+  /** Each plan with something left, the one ending first first. */
+  plans: PlanGrant[];
   held: number;
   available: number | null;
   rates: Rates;
@@ -663,8 +694,6 @@ export interface BillingInfo {
   testMode: boolean;
   packages: CreditPackage[];
   methods: PaymentMethod[];
-  /** Points never expire. */
-  noExpiry: boolean;
   termsUrl: string | null;
   orders: Order[];
   ledger: LedgerEntry[];
@@ -785,7 +814,6 @@ export interface BillingSettings {
   rates: Rates;
   packages: CreditPackage[];
   methods: PaymentMethod[];
-  noExpiry: boolean;
   termsUrl: string;
 }
 

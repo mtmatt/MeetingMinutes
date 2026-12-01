@@ -110,6 +110,10 @@
   align-items: baseline;
   gap: 6px;
 }
+.billing-package-name {
+  font-weight: 600;
+  color: var(--ink);
+}
 .billing-package-number {
   font-family: var(--font-display);
   font-size: var(--step-4);
@@ -528,12 +532,13 @@
   display: grid;
   gap: 8px;
   margin: 10px 0 4px;
-  max-width: 560px;
+  max-width: 780px;
 }
+/* A plan: its name, days, allowance, price, what a unit and an hour cost, delete. */
 .sales-packages-head,
 .sales-package {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 104px 36px;
+  grid-template-columns: minmax(0, 1.4fr) 76px minmax(0, 1fr) minmax(0, 1fr) 104px 36px;
   gap: 10px;
   align-items: center;
 }
@@ -600,12 +605,23 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 560px) {
-  .sales-packages-head,
-  .sales-package {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 36px;
+@media (max-width: 640px) {
+  /* The name takes the first row beside delete; days, allowance and price share the second. */
+  .sales-packages-head {
+    display: none;
   }
-  .sales-packages-head span:nth-child(3),
+  .sales-package {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 36px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .sales-package-name {
+    grid-column: 1 / 4;
+  }
+  .sales-package > .icon-btn {
+    grid-column: 4;
+    grid-row: 1;
+  }
   .sales-package > span {
     display: none;
   }
@@ -1051,4 +1067,86 @@
 .security-noise input {
   margin-top: 2px;
   flex: none;
+}
+
+/* ------------------------------------------------------------- plans held */
+/* Each plan with something left, under the balance: its name, what is left of it, when it ends. */
+.billing-plans {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--rule);
+  padding-top: 16px;
+  margin-top: 8px;
+}
+.billing-plans h2 {
+  font-size: var(--step--1);
+  margin: 0 0 8px;
+}
+.billing-plans ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.billing-plans li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 2px 24px;
+  align-items: baseline;
+}
+.billing-plan-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.billing-plan-left {
+  font-variant-numeric: tabular-nums;
+}
+.billing-plan-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .billing-plans li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ------------------------------------------------------------- seller */
+/* Who sells the plans, at the foot of the public and purchase pages. */
+.seller-line {
+  margin: 0;
+  font-size: var(--step--1);
+  color: var(--ink-2);
+}
+.seller-line a {
+  color: inherit;
+  font-weight: inherit;
+}
+.auth-foot .seller-line {
+  flex-basis: 100%;
+  text-align: center;
+}
+.billing-seller {
+  margin-top: var(--space-6);
+}
+.terms-seller {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--rule);
+}
+.pricing-seller {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 20px;
+  margin: 0;
+}
+.pricing-seller dt {
+  color: var(--ink-2);
+}
+.pricing-seller dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }

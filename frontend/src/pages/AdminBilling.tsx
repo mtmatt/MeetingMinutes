@@ -25,7 +25,7 @@ function packageId(points: number, taken: string[]): string {
 }
 
 /**
- * Admin → Sales: whether people may sign up on their own, what work costs in points, the points on sale
+ * Admin → Sales: whether people may sign up on their own, what work uses of a plan's allowance, the plans on sale
  * and how they are paid, with what email and ECPay need, and the orders.
  */
 export function AdminBilling() {
@@ -43,7 +43,9 @@ export function AdminBilling() {
 
   if (!data || !form) return <div className="skeleton" style={{ height: 320 }} />;
   const dirty = !same(form, data.settings);
-  const packagesOk = form.packages.every((p) => Number.isInteger(p.points) && p.points > 0 && Number.isInteger(p.price) && p.price > 0);
+  const packagesOk = form.packages.every(
+    (p) => Number.isInteger(p.points) && p.points > 0 && Number.isInteger(p.price) && p.price > 0 && Number.isInteger(p.validDays) && p.validDays >= 1 && p.validDays <= 366,
+  );
   const rate = (x: number) => Number.isFinite(x) && x >= 0 && x <= 1000;
   const ratesOk = rate(form.rates.perMinute) && rate(form.rates.perKInput) && rate(form.rates.perKOutput);
   const termsOk = !form.termsUrl || /^https?:\/\/\S+$/.test(form.termsUrl);
@@ -151,6 +153,8 @@ export function AdminBilling() {
 
         <div className="sales-packages">
           <div className="sales-packages-head faint smallcaps">
+            <span>{t("sales.planName")}</span>
+            <span>{t("sales.validDays")}</span>
             <span>{t("sales.points")}</span>
             <span>{t("sales.price")}</span>
             <span>{t("sales.perMinute")}</span>
@@ -158,6 +162,25 @@ export function AdminBilling() {
           </div>
           {form.packages.map((p, i) => (
             <div className="sales-package" key={i}>
+              <input
+                className="input sales-package-name"
+                type="text"
+                maxLength={30}
+                aria-label={t("sales.planName")}
+                placeholder={t("sales.planNamePlaceholder", { days: Number.isFinite(p.validDays) ? p.validDays : 30 })}
+                value={p.name ?? ""}
+                onChange={(e) => setPackage(i, { name: e.target.value })}
+              />
+              <input
+                className="input mono"
+                type="number"
+                min={1}
+                max={366}
+                step={1}
+                aria-label={t("sales.validDays")}
+                value={Number.isFinite(p.validDays) ? p.validDays : ""}
+                onChange={(e) => setPackage(i, { validDays: e.target.value === "" ? Number.NaN : Math.round(Number(e.target.value)) })}
+              />
               <input
                 className="input mono"
                 type="number"
@@ -198,13 +221,17 @@ export function AdminBilling() {
             </div>
           ))}
           {form.packages.length === 0 && <p className="faint">{t("sales.noPackages")}</p>}
+          <p className="field-hint">{t("sales.planHint")}</p>
           {form.packages.length < 8 && (
             <button
               type="button"
               className="btn btn-sm"
               onClick={() => {
                 const last = form.packages[form.packages.length - 1];
-                setForm({ ...form, packages: [...form.packages, { id: "", points: last ? last.points * 2 : 100, price: last ? last.price * 2 : 100 }] });
+                setForm({
+                  ...form,
+                  packages: [...form.packages, { id: "", name: "", points: last ? last.points * 2 : 500, price: last ? last.price * 2 : 100, validDays: last ? last.validDays : 30 }],
+                });
               }}
             >
               <Plus /> {t("sales.addPackage")}
@@ -227,15 +254,7 @@ export function AdminBilling() {
           <span className="field-hint">{t("sales.methodsHint")}</span>
         </fieldset>
 
-        <div className="field">
-          <label className="check">
-            <input type="checkbox" checked={form.noExpiry} onChange={(e) => setForm({ ...form, noExpiry: e.target.checked })} />
-            {t("sales.noExpiry")}
-          </label>
-          <span className="field-hint">{t("sales.noExpiryHint")}</span>
-        </div>
-
-        <TermsEditor rates={form.rates} noExpiry={form.noExpiry} />
+        <TermsEditor rates={form.rates} packages={form.packages} />
 
         <div className="field">
           <label htmlFor="terms-url">{t("sales.termsUrl")}</label>
@@ -336,7 +355,7 @@ function RatesEditor({ rates, onChange }: { rates: BillingSettings["rates"]; onC
 }
 
 /** The terms of sale shown at /terms: written here in Markdown, saved on their own. */
-function TermsEditor({ rates, noExpiry }: { rates: BillingSettings["rates"]; noExpiry: boolean }) {
+function TermsEditor({ rates, packages }: { rates: BillingSettings["rates"]; packages: CreditPackage[] }) {
   const { t, locale } = useI18n();
   // The site's own practice, filled into the template's section on recordings.
   const { siteRetentionDays, mediaPolicy, summarizer } = useAuth();
@@ -358,7 +377,7 @@ function TermsEditor({ rates, noExpiry }: { rates: BillingSettings["rates"]; noE
       if (!ok) return;
     }
     setText(
-      termsTemplate(locale, rates, noExpiry, {
+      termsTemplate(locale, rates, packages, {
         retentionDays: siteRetentionDays,
         videoAudioOnly: mediaPolicy?.videoAudioOnly ?? true,
         summaryVendor: summarizer?.provider === "api" && summarizer.vendor ? VENDOR_NAMES[summarizer.vendor] : null,
