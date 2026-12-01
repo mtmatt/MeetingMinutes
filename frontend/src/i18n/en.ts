@@ -936,7 +936,6 @@ export const en = {
     zoomIn: "Zoom in (+)",
     zoomOut: "Zoom out (-)",
     zoomFit: "Fit to window (0)",
-    zoomHint: "Click to zoom in there, click again to fit; the wheel or two fingers zoom too, and dragging moves a zoomed slide.",
     deleteTitle: "Delete this slide?",
     deleteBody: "Summaries written from now on will not read it; summaries already written stay as they are.",
     deleted: "Slide deleted",

@@ -687,7 +687,7 @@
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
 }
-@media (max-width: 640px) {
+@media (max-width: 640px), (max-height: 559px) {
   .scrim:has(> .modal.full) {
     padding: 8px;
   }

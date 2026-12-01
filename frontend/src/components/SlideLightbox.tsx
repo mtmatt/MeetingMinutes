@@ -117,10 +117,7 @@ export function SlideLightbox({
               </li>
             ))}
           </ol>
-        ) : (
-          <span />
-        )}
-        <p className="slide-viewer-hint faint">{t("slides.zoomHint")}</p>
+        ) : null}
       </div>
     </Modal>
   );
