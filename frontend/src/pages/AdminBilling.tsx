@@ -10,6 +10,7 @@ import { useI18n, type TKey } from "../i18n";
 import { useAuth } from "../lib/auth";
 import { TYPICAL_HOUR, dateTime, pointsPerMeetingHour, pointsText, relative, twd, twdApprox } from "../lib/format";
 import { termsTemplate } from "../lib/termsTemplate";
+import { salesChanged } from "../lib/billing";
 import { VENDOR_NAMES } from "../lib/summaryEngine";
 
 const METHODS: PaymentMethod[] = ["Credit", "ATM", "CVS"];
@@ -76,7 +77,8 @@ export function AdminBilling() {
       const next = await api.adminSaveBilling({ ...form, packages });
       qc.setQueryData(["admin", "billing"], { ...data, ...next });
       setForm(next.settings);
-      await qc.invalidateQueries({ queryKey: ["auth"] });
+      // The price list and purchase page, here and in other open tabs, follow.
+      salesChanged(qc);
       toast.show(t("common.saved"));
     } catch (e) {
       toast.error(e);
@@ -389,7 +391,7 @@ function TermsEditor({ rates, packages }: { rates: BillingSettings["rates"]; pac
     try {
       const saved = await api.adminSaveTerms(text);
       qc.setQueryData(["admin", "terms"], saved);
-      await Promise.all([qc.invalidateQueries({ queryKey: ["auth"] }), qc.invalidateQueries({ queryKey: ["terms"] })]);
+      salesChanged(qc);
       toast.show(t("common.saved"));
     } catch (e) {
       toast.error(e);

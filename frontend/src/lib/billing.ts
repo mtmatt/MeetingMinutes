@@ -1,9 +1,40 @@
-import { useQuery } from "@tanstack/react-query";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 
-/** The signed-in person's balance, packages, purchases and usage. */
+/** The signed-in person's plans, what is on sale, purchases and usage. Read again on coming back to the tab. */
 export function useBilling(enabled = true) {
-  return useQuery({ queryKey: ["billing"], queryFn: api.billing, enabled, staleTime: 30_000 });
+  return useQuery({ queryKey: ["billing"], queryFn: api.billing, enabled, staleTime: 30_000, refetchOnWindowFocus: true });
+}
+
+/** What shows what is on sale: the price list, the purchase page, the terms, and the site state. */
+const SALES_KEYS = [["pricing"], ["billing"], ["terms"], ["auth"]];
+const SALES_CHANNEL = "mm-sales";
+
+function refreshSales(qc: QueryClient) {
+  for (const queryKey of SALES_KEYS) void qc.invalidateQueries({ queryKey });
+}
+
+/**
+ * The plans, rates or terms were saved (Admin → Sales): this tab and every other open tab of the
+ * site read what is on sale again, so a price list or purchase page open beside the admin page
+ * follows at once.
+ */
+export function salesChanged(qc: QueryClient) {
+  refreshSales(qc);
+  try {
+    const ch = new BroadcastChannel(SALES_CHANNEL);
+    ch.postMessage("changed");
+    ch.close();
+  } catch {
+    // No BroadcastChannel: other tabs still read again when they are next focused.
+  }
+}
+
+/** Listen for salesChanged from other tabs (once, at start). */
+export function listenForSalesChanges(qc: QueryClient) {
+  if (typeof BroadcastChannel === "undefined") return;
+  const ch = new BroadcastChannel(SALES_CHANNEL);
+  ch.onmessage = () => refreshSales(qc);
 }
 
 /**
