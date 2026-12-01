@@ -52,6 +52,18 @@
   width: 148px;
   scroll-snap-align: start;
 }
+.slide-thumb-open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.slide-thumb-open:focus-visible img {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .slide-thumb img {
   display: block;
   width: 100%;
@@ -165,18 +177,83 @@
   }
 }
 
+/* The viewer: the slide fills the height between the dialog's head and foot. */
 .slide-viewer {
   display: grid;
-  place-items: center;
-  background: var(--surface-2);
-  border-radius: var(--radius-s);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 8px;
+  min-height: 0;
 }
-.slide-viewer img {
+.slide-viewer-hint {
+  margin: 0;
+  font-size: var(--step--2);
+  text-align: center;
+}
+@media (max-width: 640px) {
+  .slide-viewer-hint {
+    display: none;
+  }
+  .zoom-image-tools {
+    right: 6px;
+    bottom: 6px;
+  }
+}
+.zoom-image {
+  position: relative;
+  min-height: 0;
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.zoom-image-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  cursor: zoom-in;
+  /* Two fingers zoom the slide, not the page. */
+  touch-action: none;
+  user-select: none;
+}
+.zoom-image-stage.is-zoomed {
+  cursor: grab;
+}
+.zoom-image-stage.is-zoomed:active {
+  cursor: grabbing;
+}
+.zoom-image-stage img {
   display: block;
   max-width: 100%;
-  max-height: min(70vh, 760px);
+  max-height: 100%;
   width: auto;
   height: auto;
+  transform-origin: center;
+  will-change: transform;
+  -webkit-user-drag: none;
+}
+.zoom-image-tools {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow: var(--shadow-1);
+}
+.zoom-image-tools .icon-btn {
+  width: 32px;
+  height: 32px;
+}
+.zoom-image-level {
+  min-width: 46px;
+  text-align: center;
+  font-size: var(--step--2);
+  color: var(--ink-2);
 }
 .modal-foot-spacer {
   flex: 1;

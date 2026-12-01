@@ -674,6 +674,38 @@
 .modal.wide {
   width: min(760px, 100%);
 }
+/* A picture viewer: nearly the whole window, the body taking the height between head and foot. */
+.modal.full {
+  width: min(1400px, 100%);
+  height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.modal.full .modal-body {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+@media (max-width: 640px) {
+  .scrim:has(> .modal.full) {
+    padding: 8px;
+  }
+  .modal.full {
+    height: calc(100dvh - 16px);
+  }
+  .modal.full .modal-head {
+    padding: 14px 16px 4px;
+  }
+  .modal.full .modal-body {
+    padding: 6px 12px;
+  }
+  .modal.full .modal-foot {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px 14px;
+  }
+}
 .modal-head {
   padding: 22px 24px 6px;
   display: flex;

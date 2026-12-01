@@ -9,12 +9,15 @@ export function Modal({
   children,
   footer,
   wide,
+  full,
 }: {
   title: ReactNode;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** Nearly the whole window, its body filling the height (a picture viewer). */
+  full?: boolean;
 }) {
   const { t } = useI18n();
   const titleId = useId();
@@ -36,7 +39,7 @@ export function Modal({
 
   return createPortal(
     <div className="scrim" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} ref={ref}>
+      <div className={`modal ${wide ? "wide" : ""} ${full ? "full" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} ref={ref}>
         <div className="modal-head">
           <h2 id={titleId}>{title}</h2>
           <button className="icon-btn" onClick={onClose} aria-label={t("common.close")}>

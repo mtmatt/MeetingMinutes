@@ -17,6 +17,9 @@
  * - parts that keep moving (cameras, a speaking indicator, a blinking cursor)
  *   are learned and left out;
  * - a picture is kept once it holds still (transitions are waited out);
+ * - a picture replaced by another within MIN_DWELL seconds was the way there
+ *   (a transition that stalled, a frame still sharpening after the change, a
+ *   slide flicked past): the one it led to takes its place;
  * - going back to a slide kept before keeps no second copy.
  * Where the changes happen also tells where the slide is: contentRegion()
  * gives that area, so pictures can be cut down to the slide.
@@ -74,6 +77,15 @@ const SCENE_CHANGE = 0.25;
 /** A block with less still than this is left out (mostly moving). */
 const BLOCK_MIN_STILL = 0.3;
 
+/**
+ * Seconds a slide must stay before the next for both to be kept. A shared tab
+ * sends no frame while nothing changes, so a transition that stalls half way
+ * looks still; a video's first frames after a change are blurred until its
+ * quality catches up. Either holds still long enough to be kept, and is
+ * followed a second or two later by the slide itself.
+ */
+export const MIN_DWELL = 4;
+
 /** Pictures kept at most (the server takes 300). */
 export const MAX_SLIDES = 200;
 
@@ -85,8 +97,13 @@ export interface Region {
   y1: number;
 }
 
-/** "new": a new slide, first seen at `at`; "update": the slide at `index` gained something. */
-export type Decision = { kind: "new"; at: number } | { kind: "update"; index: number } | null;
+/**
+ * "new": a new slide, first seen at `at`; "update": the slide at `index` gained something, or
+ * was only the way to the slide that now takes its place; "drop": the slide at `index` was only
+ * passed through on the way back to an earlier one, and is no longer kept (later indexes move
+ * down by one).
+ */
+export type Decision = { kind: "new"; at: number } | { kind: "update"; index: number } | { kind: "drop"; index: number } | null;
 
 interface Pic {
   grey: Uint8Array;
@@ -191,6 +208,8 @@ const areaOf = (r: Region) => Math.max(0, r.x1 - r.x0) * Math.max(0, r.y1 - r.y0
 
 export class ChangeDetector {
   private kept: Pic[] = [];
+  /** When each kept slide was first seen. */
+  private keptAt: number[] = [];
   /** Which kept picture is on screen now (after going back to an earlier slide, not the last). */
   private current = -1;
   private prev: Uint8Array | null = null;
@@ -357,6 +376,7 @@ export class ChangeDetector {
     if (this.current < 0) {
       if (!settled) return null;
       this.kept.push(pic);
+      this.keptAt.push(this.shownAt);
       this.current = 0;
       // The first slide has been on screen since the share began (the first seconds may go to telling
       // a moving camera apart).
@@ -369,18 +389,32 @@ export class ChangeDetector {
     if (c.blocks >= NEW_MIN_BLOCKS && c.lost >= NEW_LOST) {
       this.changes++;
       for (let b = 0; b < BLOCKS; b++) this.heat[b]! += c.marked[b]!;
+      const first = this.take(at);
+      // The slide on screen was kept only moments ago, and is the newest: it was the way here.
+      const last = this.kept.length - 1;
+      const passing = this.current === last && first - this.keptAt[last]! < MIN_DWELL;
       // Back to a slide kept before: follow it, keep nothing new.
       for (let i = 0; i < this.kept.length; i++) {
         if (i === this.current) continue;
         if (this.compare(this.kept[i]!, pic).blocks <= SAME_MAX_BLOCKS) {
           this.current = i;
-          this.movedAt = null;
+          if (passing && i !== last) {
+            // Flicked past and straight back: the slide in between is not kept.
+            this.kept.pop();
+            this.keptAt.pop();
+            return { kind: "drop", index: last };
+          }
           return null;
         }
       }
-      const first = this.take(at);
+      if (passing) {
+        // Keep the slide it led to in its place, from when the change began.
+        this.kept[last] = pic;
+        return { kind: "update", index: last };
+      }
       if (this.kept.length >= MAX_SLIDES) return null;
       this.kept.push(pic);
+      this.keptAt.push(first);
       this.current = this.kept.length - 1;
       return { kind: "new", at: first };
     }
