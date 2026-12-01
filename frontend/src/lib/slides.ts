@@ -238,7 +238,14 @@ export class SlideCollector {
   /** Slides the person removed: an update of one does not bring it back. */
   private removed = new Set<string>();
 
-  constructor(private onChange: (slides: CapturedSlide[]) => void = () => {}) {}
+  /**
+   * `onChange`: the list changed. `onDrop`: a slide was only passed through on the way back to an
+   * earlier one and is no longer kept (a recording forgets the copy it stored).
+   */
+  constructor(
+    private onChange: (slides: CapturedSlide[]) => void = () => {},
+    private onDrop: (slide: CapturedSlide) => void = () => {},
+  ) {}
 
   get webgl() {
     return this.signer.webgl;
@@ -271,6 +278,13 @@ export class SlideCollector {
     const { grey, chroma } = this.signer.sign(src);
     const decision = this.detector.feed(grey, at, chroma);
     if (!decision) return null;
+    if (decision.kind === "drop") {
+      // Only passed through on the way back to an earlier slide.
+      const [gone] = this.byIndex.splice(decision.index, 1);
+      if (gone) this.onDrop(gone);
+      this.onChange(this.slides());
+      return null;
+    }
     const pic = await encode(src as CanvasImageSource, w, h, null, HOLD_EDGE, HOLD_QUALITY);
     if (decision.kind === "new") {
       const key = newKey();

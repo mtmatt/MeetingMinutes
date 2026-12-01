@@ -258,7 +258,15 @@ export class MeetingRecorder {
     const track = tab.getVideoTracks()[0];
     if (!track) return;
     if (!this.collector) {
-      this.collector = new SlideCollector((list) => this.cb.onSlides?.(list));
+      this.collector = new SlideCollector(
+        (list) => this.cb.onSlides?.(list),
+        // A slide only flicked past: its stored copy goes too, so a restored recording does not bring it back.
+        (gone) => {
+          const stored = this.storedSlides.get(gone.slot);
+          this.storedSlides.delete(gone.slot);
+          if (stored) void deleteStoredSlide(stored).catch(() => undefined);
+        },
+      );
       this.watcher = new ScreenWatcher(
         this.collector,
         // Paused: nothing is recorded, so nothing is looked at.

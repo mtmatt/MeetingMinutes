@@ -46,6 +46,7 @@ export function PricingPage() {
             <li>{t("pricing.featureTranscript")}</li>
             <li>{t("pricing.featureSpeakers")}</li>
             <li>{t("pricing.featureSummary")}</li>
+            <li>{t("pricing.featureSlides")}</li>
             <li>{t("pricing.featureSearch")}</li>
           </ul>
         </section>

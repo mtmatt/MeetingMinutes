@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Play, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Play, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { api } from "../api/client";
 import type { MeetingDetail, Slide } from "../api/types";
 import { useI18n } from "../i18n";
 import { clock } from "../lib/format";
 import { usePlayer } from "../lib/player";
-import { Modal, useConfirm } from "./Modal";
+import { useConfirm } from "./Modal";
+import { SlideLightbox } from "./SlideLightbox";
 import { useToast } from "./Toast";
 
 export const slideUrl = (meetingId: string, slideId: string) => `/api/meetings/${encodeURIComponent(meetingId)}/slides/${encodeURIComponent(slideId)}`;
@@ -44,7 +45,7 @@ export function SlideCard({ meeting, slide, index, onOpen }: { meeting: MeetingD
   );
 }
 
-/** A slide at full size, with the ones before and after it, a jump to when it appeared, and deleting it. */
+/** A slide at full size (and enlarged), with the ones before and after it, a jump to when it appeared, and deleting it. */
 export function SlideViewer({ meeting, index, onIndex, onClose }: { meeting: MeetingDetail; index: number; onIndex: (i: number) => void; onClose: () => void }) {
   const { t } = useI18n();
   const { seek } = usePlayer();
@@ -55,24 +56,17 @@ export function SlideViewer({ meeting, index, onIndex, onClose }: { meeting: Mee
   const [busy, setBusy] = useState(false);
   const slide = slides[index];
   const long = (meeting.durationSec ?? 0) >= 3600;
-
-  // Arrow keys page through the slides here, instead of skipping the recording.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const next = index + (e.key === "ArrowRight" ? 1 : -1);
-      if (next >= 0 && next < slides.length) onIndex(next);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [index, slides.length, onIndex]);
-
-  // The neighbours load while this one is looked at.
-  useEffect(() => {
-    for (const n of [slides[index - 1], slides[index + 1]]) if (n) new Image().src = slideUrl(meeting.id, n.id);
-  }, [index, slides, meeting.id]);
+  const items = useMemo(
+    () =>
+      slides.map((s) => ({
+        key: s.id,
+        src: slideUrl(meeting.id, s.id),
+        alt: t("slides.thumbAlt", { t: clock(s.at, long) }),
+        width: s.width,
+        height: s.height,
+      })),
+    [slides, meeting.id, long, t],
+  );
 
   if (!slide) return null;
 
@@ -94,37 +88,28 @@ export function SlideViewer({ meeting, index, onIndex, onClose }: { meeting: Mee
   };
 
   return (
-    <Modal
-      wide
-      title={t("slides.viewerTitle", { n: index + 1, total: slides.length })}
+    <SlideLightbox
+      items={items}
+      index={index}
+      onIndex={onIndex}
       onClose={onClose}
-      footer={
-        <>
-          <button className="btn btn-ghost btn-danger" onClick={() => void remove()} disabled={busy}>
-            <Trash2 /> {t("common.delete")}
-          </button>
-          <span className="modal-foot-spacer" />
-          <button className="btn" onClick={() => onIndex(index - 1)} disabled={index === 0} aria-label={t("slides.previous")}>
-            <ChevronLeft />
-          </button>
-          <button className="btn" onClick={() => onIndex(index + 1)} disabled={index >= slides.length - 1} aria-label={t("slides.next")}>
-            <ChevronRight />
-          </button>
-          <button
-            className="btn btn-ink"
-            onClick={() => {
-              seek(slide.at, true);
-              onClose();
-            }}
-          >
-            <Play /> {t("slides.playFrom", { t: clock(slide.at, long) })}
-          </button>
-        </>
+      title={t("slides.viewerTitle", { n: index + 1, total: slides.length })}
+      start={
+        <button className="btn btn-ghost btn-danger" onClick={() => void remove()} disabled={busy}>
+          <Trash2 /> {t("common.delete")}
+        </button>
       }
-    >
-      <div className="slide-viewer">
-        <img key={slide.id} src={slideUrl(meeting.id, slide.id)} alt={t("slides.thumbAlt", { t: clock(slide.at, long) })} width={slide.width} height={slide.height} />
-      </div>
-    </Modal>
+      end={
+        <button
+          className="btn btn-ink"
+          onClick={() => {
+            seek(slide.at, true);
+            onClose();
+          }}
+        >
+          <Play /> {t("slides.playFrom", { t: clock(slide.at, long) })}
+        </button>
+      }
+    />
   );
 }

@@ -177,6 +177,7 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
               <a href="#meeting">會議頁面<span>逐字稿和紀錄並排</span></a>
               <a href="#speakers">發言者<span>自動分開，可以命名</span></a>
               <a href="#record">瀏覽器錄音<span>不用先存成檔案</span></a>
+              <a href="#slides">投影片畫面<span>換頁自動截圖</span></a>
             </div>
             <div class="menu-col span-3">
               <p class="t-label">會議紀錄</p>
@@ -309,6 +310,22 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
             <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:520px;--ax:max(24px, 50% - 260px);--ay:40px;--ay-sm:20px"><img class="shot" src="shots/record-1120.webp" srcset="shots/record-600.webp 600w, shots/record-1120.webp 1120w" sizes="(max-width: 639px) 310px, 520px" width="1120" height="938" alt="直接錄音進行中：計時 0:00:08，我的麥克風已連接，音量條顯示有聲音，錄音暫存在這個瀏覽器" loading="lazy" decoding="async"></div></div>
           </div>
         </article>
+        <article class="card card--row card--open span-6" id="slides">
+          <h3>自動留下投影片畫面</h3>
+          <p>上傳錄影檔或錄下線上會議的分頁時，可以選擇擷取投影片：每次換頁自動截一張圖，放在逐字稿對應的時間點，可以點開放大，摘要也會一併參考。只保存截圖，不保存影片。</p>
+          <div class="panel" data-fx="painterly-landscape" data-fx-seed="63" data-fx-palette='{"bg":"#d9ccb7","surface":"#e9e0d2","ink":"#2a2622","accent":"#a8794a"}' data-fx-params='{"drift":0,"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62}'>
+            <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:520px;--ax:max(24px, 50% - 260px);--ay:40px;--ay-sm:20px"><img class="shot" src="shots/slides-1120.webp" srcset="shots/slides-600.webp 600w, shots/slides-1120.webp 1120w" sizes="(max-width: 639px) 310px, 520px" width="1120" height="752" alt="會議頁的逐字稿：1:05 換到投影片「時程與里程碑：整合測試 12/3、上線 12/10、回顧 12/17」，截圖放在王小明和陳美玲的發言之間" loading="lazy" decoding="async"></div></div>
+          </div>
+        </article>
+      </div>
+      <div class="grid">
+        <article class="card card--row card--open span-6" id="refine">
+          <h3>AI 修正聽錯的詞</h3>
+          <p>依會議主題修正聽錯的人名、專有名詞和中英夾雜的英文，只改字詞、不改寫句子。每一處修改都標示出來，可以逐句接受，或改回原本聽到的字。</p>
+          <div class="panel" data-fx="painterly-landscape" data-fx-seed="71" data-fx-palette='{"bg":"#cdd6c6","surface":"#dce3d6","ink":"#262d24","accent":"#6c8e63"}' data-fx-params='{"drift":0,"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62}'>
+            <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:520px;--ax:max(24px, 50% - 260px);--ay:40px;--ay-sm:20px"><img class="shot" src="shots/refine-1120.webp" srcset="shots/refine-600.webp 600w, shots/refine-1120.webp 1120w" sizes="(max-width: 639px) 310px, 520px" width="1120" height="558" alt="逐句檢查 AI 修正：「等入流程」改為「登入流程」，刪除線是原本聽到的字，標色的是修正後的字，旁邊有接受與改回原文的按鈕" loading="lazy" decoding="async"></div></div>
+          </div>
+        </article>
         <article class="card card--row card--open span-6" id="export">
           <h3>下載摘要，或貼到 Google 文件</h3>
           <p>摘要可以下載成 Markdown，或連同格式貼到 Google 文件；逐字稿另有 txt、srt 等格式。</p>
@@ -376,7 +393,7 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
           <div class="faq__item"><h3>支援哪些語言？</h3><p>中文（華語）、英文，和中英夾雜的對話；逐字稿每句都附上時間。</p></div>
             <div class="faq__item" data-hour-wrap><h3>一小時的會議大約用掉多少額度？</h3><p>轉錄一小時錄音約用 <span data-hour-points>60</span> 額度，加上一份摘要約 <span data-hour-total>81</span> 額度<span data-hour-price-wrap>；以<span data-hour-pack>180 天方案</span>計算，約 <span data-hour-price>NT$10</span></span>。</p></div>
           <div class="faq__item"><h3>方案到期後會怎樣？</h3><p>方案從付款日起算，到最後一天結束。期間內沒用完的額度不保留，也不會自動續約；需要時再購買新的方案即可。同時有好幾個方案時，會先用最早到期的那一個。</p></div>
-          <div class="faq__item"><h3>可以上傳錄影檔嗎？</h3><p>可以。錄影檔只用來轉錄：轉錄完成後會轉成只有聲音的檔案，不保留影片畫面。轉錄依錄音長度計算。</p></div>
+          <div class="faq__item"><h3>可以上傳錄影檔嗎？</h3><p>可以。錄影檔用來轉錄，也可以選擇在你的瀏覽器裡比對畫面、換頁時留下投影片截圖；轉錄完成後只保留聲音和這些截圖，不保留影片。轉錄依錄音長度計算。</p></div>
           <div class="faq__item"><h3>退款怎麼處理？</h3><p>請見<a class="link" href="/terms" data-terms>購買條款與退款說明</a>。</p></div>
         </div>
       </div>
@@ -402,7 +419,7 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
           <a class="nav__logo" href="#top"><svg class="seal" viewBox="0 0 64 64" aria-hidden="true"><rect x="3" y="3" width="58" height="58" rx="11"/><rect x="8.5" y="8.5" width="47" height="47" rx="7" fill="none" stroke="#fff" stroke-width="2.2" opacity=".8"/><path fill="#fff" transform="translate(16.5 17.22) scale(.031)" d="M483 365V364L607 411H594V803Q594 816 602 821.5Q610 827 638 827H747Q777 827 801.5 826.5Q826 826 838 825Q858 824 867 811Q875 797 887.5 762Q900 727 914 679H925L928 816Q952 825 960.5 835.5Q969 846 969 861Q969 884 949.5 899.5Q930 915 880 921.5Q830 928 737 928H619Q566 928 536.5 919.5Q507 911 495 889Q483 867 483 827V411ZM853 411V440H540V411ZM779 114 834 52 951 143Q946 149 933.5 156Q921 163 902 167V501Q902 505 886 511.5Q870 518 848.5 523Q827 528 808 528H790V114ZM849 114V143H471L462 114ZM150 43Q217 46 255 62.5Q293 79 308 102Q323 125 320.5 147Q318 169 302.5 184.5Q287 200 263.5 203Q240 206 213 188Q208 150 187 111.5Q166 73 143 48ZM360 840V869H154V840ZM303 620 353 567 456 646Q452 651 442 656.5Q432 662 418 665V900Q418 903 403.5 910.5Q389 918 369 924Q349 930 331 930H313V620ZM195 932Q195 936 182 944Q169 952 149 958.5Q129 965 107 965H92V620V577L199 620H352V649H195ZM402 151Q402 151 419 164Q436 177 458.5 196Q481 215 498 232Q495 248 472 248H49L41 219H350ZM346 415Q346 415 362 427.5Q378 440 399.5 458Q421 476 438 492Q435 508 412 508H84L76 480H296ZM350 285Q350 285 366 298Q382 311 403.5 328.5Q425 346 442 363Q438 379 415 379H84L76 351H299Z"/></svg>Minutes · 會議紀錄</a>
           <p class="footer__lede">會議錄音轉成逐字稿與會議紀錄</p>
         </div>
-        <div class="span-2 footer__col"><h3>功能</h3><ul><li><a href="#meeting">會議頁面</a></li><li><a href="#speakers">發言者命名</a></li><li><a href="#search">搜尋</a></li><li><a href="#export">匯出</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>功能</h3><ul><li><a href="#meeting">會議頁面</a></li><li><a href="#speakers">發言者命名</a></li><li><a href="#slides">投影片畫面</a></li><li><a href="#search">搜尋</a></li><li><a href="#export">匯出</a></li></ul></div>
         <div class="span-2 footer__col"><h3>流程與價格</h3><ul><li><a href="#steps">三個步驟</a></li><li><a href="/pricing">方案與價格</a></li><li><a href="/terms" data-terms>購買條款與退款說明</a></li></ul></div>
         <div class="span-2 footer__col"><h3>常見問題</h3><ul><li><a href="#faq">常見問題</a></li><li><a href="mailto:limatt@mattbleuet.com" data-contact>聯絡我們</a></li></ul></div>
         <div class="span-2 footer__col"><h3>帳號</h3><ul><li><a href="/login">登入</a></li><li data-register hidden><a href="/register">建立帳號</a></li></ul></div>

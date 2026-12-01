@@ -208,10 +208,66 @@ describe("slide changes in a Google Meet tab", () => {
     const a = frame({ slide: SLIDES[0]! });
     const b = frame({ slide: SLIDES[1]! });
     const mid = a.map((v, i) => Math.round((v + b[i]!) / 2));
-    const kinds = [a, a, a, mid, b, b, b, b].map((f, t) => d.feed(f, t)?.kind ?? null);
+    const kinds = [a, a, a, a, a, mid, b, b, b, b].map((f, t) => d.feed(f, t)?.kind ?? null);
     expect(kinds.filter((k) => k === "new").length).toBe(2);
     // The fade itself is never kept.
-    expect(kinds[3]).toBeNull();
+    expect(kinds[5]).toBeNull();
+  });
+
+  test("a transition that stalls part way (a shared tab sending no frame for a while) keeps one picture", () => {
+    seed = 11;
+    const d = new ChangeDetector();
+    const a = frame({ slide: SLIDES[0]! });
+    const b = frame({ slide: SLIDES[1]! });
+    const mid = a.map((v, i) => Math.round((v + b[i]!) / 2));
+    const out = [a, a, a, a, mid, mid, mid, b, b, b, b, b].map((f, t) => d.feed(f, t));
+    const news = out.filter((x) => x?.kind === "new");
+    expect(news.length).toBe(2);
+    // The half-way picture was replaced by the slide it led to, keeping when the change began.
+    expect(out.some((x) => x?.kind === "update")).toBe(true);
+  });
+
+  test("a slide that arrives blurred and then sharpens (video quality catching up) is one slide", () => {
+    seed = 12;
+    const d = new ChangeDetector();
+    const a = frame({ slide: SLIDES[0]! });
+    const b = frame({ slide: SLIDES[1]! });
+    const blur = new Uint8Array(SIG_N);
+    for (let y = 0; y < SIG_H; y++)
+      for (let x = 0; x < SIG_W; x++) {
+        let sum = 0;
+        let n = 0;
+        for (let dy = -2; dy <= 2; dy++)
+          for (let dx = -2; dx <= 2; dx++) {
+            const yy = y + dy;
+            const xx = x + dx;
+            if (yy >= 0 && yy < SIG_H && xx >= 0 && xx < SIG_W) {
+              sum += b[yy * SIG_W + xx]!;
+              n++;
+            }
+          }
+        blur[y * SIG_W + x] = Math.round(sum / n);
+      }
+    const out = [a, a, a, a, blur, blur, blur, b, b, b, b, b].map((f, t) => d.feed(f, t));
+    expect(out.filter((x) => x?.kind === "new").length).toBe(2);
+  });
+
+  test("slides shown for a few seconds each are all kept", () => {
+    seed = 13;
+    const r = run(SLIDES.slice(0, 6).map((s) => ({ secs: 5, f: () => ({ slide: s }) })));
+    expect(r.news.length).toBe(6);
+  });
+
+  test("a slide flicked past and straight back from leaves nothing behind", () => {
+    seed = 14;
+    const d = new ChangeDetector();
+    const a = frame({ slide: SLIDES[0]! });
+    const b = frame({ slide: SLIDES[1]! });
+    const c = frame({ slide: SLIDES[2]! });
+    const out = [a, a, a, a, b, b, b, a, a, a, a, c, c, c, c, c].map((f, t) => d.feed(f, t));
+    expect(out.filter((x) => x?.kind === "new").length).toBe(3);
+    expect(out.some((x) => x?.kind === "drop")).toBe(true);
+    expect(d.count).toBe(2);
   });
 
   test("a clock ticking, a pointer moving and a camera do not count as slides", () => {
