@@ -10,7 +10,7 @@ import { clock, duration, speakerVar, wordCount } from "../lib/format";
 import { usePlayer } from "../lib/player";
 import { Menu } from "./Menu";
 import { Modal } from "./Modal";
-import { SlideCard, SlideViewer, slidesByBlock } from "./MeetingSlides";
+import { INLINE_SLIDES_KEY, SlideGroup, SlideViewer, SlidesOverview, currentSlideIndex, readFlag, slidesByBlock, writeFlag } from "./MeetingSlides";
 import { useToast } from "./Toast";
 
 interface Block {
@@ -763,8 +763,13 @@ export function Transcript({ meeting, reviewing = false }: { meeting: MeetingDet
   const slideIndex = useMemo(() => new Map(slides.map((s, i) => [s.id, i])), [slides]);
   const placedSlides = useMemo(() => slidesByBlock(slides, blocks.map((b) => b.start)), [slides, blocks]);
   const [viewing, setViewing] = useState<number | null>(null);
-  const slideCards = (list: typeof slides) =>
-    list.map((sl) => <SlideCard key={sl.id} meeting={meeting} slide={sl} index={slideIndex.get(sl.id) ?? 0} onOpen={setViewing} />);
+  // Slides in the transcript, or the words alone (remembered in this browser); the row above always shows them.
+  const [inlineSlides, setInlineSlides] = useState(() => readFlag(INLINE_SLIDES_KEY, true));
+  const currentSlideId = slides[currentSlideIndex(slides, time)]?.id ?? null;
+  const slideCards = (list: typeof slides, always = false) =>
+    (inlineSlides || always) && list.length ? (
+      <SlideGroup meeting={meeting} slides={list} indexOf={(sl) => slideIndex.get(sl.id) ?? 0} currentId={currentSlideId} onOpen={setViewing} />
+    ) : null;
   const activeIdx = findActive(meeting.segments, time);
   const activeId = activeIdx >= 0 ? meeting.segments[activeIdx]!.id : null;
   const q = query.trim();
@@ -799,9 +804,11 @@ export function Transcript({ meeting, reviewing = false }: { meeting: MeetingDet
     () => (activeId == null ? null : listRef.current?.querySelector<HTMLElement>(`[data-seg="${activeId}"]`) ?? null),
     [activeId],
   );
+  /** Where the sticky toolbar (and the row of slides in it) ends: lines above that are hidden. */
+  const coveredTop = () => listRef.current?.parentElement?.querySelector(".transcript-tools")?.getBoundingClientRect().bottom ?? 120;
   const inView = (el: HTMLElement) => {
     const r = el.getBoundingClientRect();
-    return r.bottom > 120 && r.top < window.innerHeight - 140;
+    return r.bottom > Math.max(120, coveredTop()) && r.top < window.innerHeight - 140;
   };
   const scrollToActive = useCallback(
     (force: boolean) => {
@@ -809,7 +816,7 @@ export function Transcript({ meeting, reviewing = false }: { meeting: MeetingDet
       if (!el) return;
       const r = el.getBoundingClientRect();
       const margin = 180;
-      if (force || r.top < margin || r.bottom > window.innerHeight - margin - 120) {
+      if (force || r.top < Math.max(margin, coveredTop() + 24) || r.bottom > window.innerHeight - margin - 120) {
         programmatic.current = performance.now();
         el.scrollIntoView({ block: "center", behavior: "smooth" });
       }
@@ -962,7 +969,7 @@ export function Transcript({ meeting, reviewing = false }: { meeting: MeetingDet
         <div className="empty">
           <p>{t("meeting.emptyTranscript")}</p>
         </div>
-        {slides.length > 0 && <div className="transcript-body">{slideCards(slides)}</div>}
+        {slides.length > 0 && <div className="transcript-body">{slideCards(slides, true)}</div>}
         {viewing != null && slides[viewing] && <SlideViewer meeting={meeting} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />}
       </div>
     );
@@ -977,6 +984,23 @@ export function Transcript({ meeting, reviewing = false }: { meeting: MeetingDet
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("meeting.searchTranscript")} />
           {q && <span className="faint mono" style={{ fontSize: "var(--step--2)" }}>{t("meeting.matches", { n: matchCount })}</span>}
         </label>
+        {slides.length > 0 && (
+          <label className="switch switch-sm" title={t("slides.inlineHint")}>
+            <input
+              type="checkbox"
+              checked={inlineSlides}
+              onChange={(e) => {
+                setInlineSlides(e.target.checked);
+                writeFlag(INLINE_SLIDES_KEY, e.target.checked);
+              }}
+            />
+            <span className="switch-track" />
+            <span className="switch-label">
+              {t("slides.inline")}
+              <span className={`switch-state ${inlineSlides ? "on" : ""}`}>{inlineSlides ? t("common.on") : t("common.off")}</span>
+            </span>
+          </label>
+        )}
         <label className="switch switch-sm" title={t("meeting.followHint")}>
           <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
           <span className="switch-track" />
@@ -995,6 +1019,8 @@ export function Transcript({ meeting, reviewing = false }: { meeting: MeetingDet
             {locale === "zh-TW" ? t("meeting.chars", { n: totalWords.toLocaleString() }) : t("meeting.words", { n: totalWords.toLocaleString() })}
           </span>
         )}
+        {/* In the sticky toolbar, so the slide being discussed stays in sight while the transcript scrolls. */}
+        <SlidesOverview meeting={meeting} onOpen={setViewing} />
       </div>
 
       <div className="transcript-body" ref={listRef}>
