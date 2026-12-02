@@ -27,6 +27,7 @@
 @font-face { font-family: "DM Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/dm-mono-400-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F; }
 @font-face { font-family: "Funnel Display"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(fonts/noto-sans-tc-page.woff2) format("woff2"); unicode-range: U+2E80-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF; }
 @font-face { font-family: "Funnel Sans"; font-style: normal; font-weight: 400 600; font-display: swap; src: url(fonts/noto-sans-tc-page.woff2) format("woff2"); unicode-range: U+2E80-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF; }
+.excard .excard__action { margin-top: var(--s-4); width: 100%; justify-content: center; }
 </style>
 <link rel="preload" href="fonts/noto-sans-tc-page.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/funnel-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -275,7 +276,7 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
     <div class="wrap">
       <div class="group">
         <div class="section-head">
-          <h2 id="features-h">每場會議都留在<wbr>你的紀錄庫<br><span class="muted">命名、搜尋、<wbr>匯出</span></h2>
+          <h2 id="features-h">每場會議都留在<wbr>你的紀錄庫<br><span class="muted">命名、搜尋、<wbr>留下投影片</span></h2>
         </div>
         <div class="grid">
           <article class="card card--row card--open span-6" id="speakers">
@@ -309,6 +310,14 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
             <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:520px;--ax:max(24px, 50% - 260px);--ay:40px;--ay-sm:20px"><img class="shot" src="shots/slides-1120.webp" srcset="shots/slides-600.webp 600w, shots/slides-1120.webp 1120w" sizes="(max-width: 639px) 310px, 520px" width="1120" height="752" alt="會議頁的逐字稿：1:05 換到投影片「時程與里程碑：整合測試 12/3、上線 12/10、回顧 12/17」，截圖放在王小明和陳美玲的發言之間" loading="lazy" decoding="async"></div></div>
           </div>
         </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="tools" aria-labelledby="tools-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="tools-h">修正逐字稿，匯出會議紀錄<br><span class="muted">逐句檢查，貼到 Google 文件</span></h2>
       </div>
       <div class="grid">
         <article class="card card--row card--open span-6" id="refine">
@@ -344,10 +353,8 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
           </ul>
           <p data-prices-none hidden>目前沒有公開販售的方案，請聯絡我們。</p>
           <div class="price-notes">
-            <p>轉錄和摘要共用同一個方案：轉錄依錄音長度按秒計算，摘要依模型讀寫的 token 數計算，一份輸出約 8,000 tokens 的摘要，用量約等於 <span data-sum-minutes>21</span> 分鐘的轉錄。token 是模型計算文字的單位，中文一個字常占一到數個 token，所以摘要的實際字數會比 8,000 少。錄音較長、摘要較少時，可用的時數會比上面多；同一段錄音寫好幾份摘要則會少一些。失敗的工作不計。</p>
-            <p>方案自付款日起算，期間結束時沒用完的部分不保留，也不能轉讓或兌換現金。</p>
-            <p>付款在綠界科技（ECPay）的頁面完成，可用<span data-methods>信用卡</span>。所有價格以新台幣（NT$）計價，已含稅。</p>
-            <a class="link" href="/pricing">查看完整方案與說明</a>
+            <p>轉錄依錄音長度按秒計算；摘要依模型讀寫的 token 數計算，一份輸出約 8,000 tokens 的摘要約等於 <span data-sum-minutes>21</span> 分鐘的轉錄（中文一個字常占一到數個 token，摘要的實際字數會比 8,000 少）。失敗的工作不計。</p>
+            <p>方案自付款日起算，期間結束時沒用完的部分不保留，也不能轉讓或兌換現金。付款在綠界科技（ECPay）的頁面以<span data-methods>信用卡</span>完成，價格以新台幣計、已含稅。</p>
           </div>
         </div>
         <div class="frame frame--split span-6 start-7">
@@ -359,6 +366,7 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
             </ol>
             <div class="excard__foot"><span>合計</span><span class="excard__num" data-ex-ntd>NT$14</span></div>
             <p class="excard__note">以 <span data-ex-pack-name>30 天方案</span>（<span data-ex-pack-price>NT$100</span>，約 <span data-ex-pack-hours>7.4</span> 小時）依目前的價格試算</p>
+            <a class="btn btn--secondary excard__action" href="/pricing">查看完整方案與說明</a>
           </div></div></div></div></div></div>
         </div>
       </div>
@@ -374,9 +382,9 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
       </div>
         <div class="faq">
           <div class="faq__item"><h3>支援哪些語言？</h3><p>中文（華語）、英文，和中英夾雜的對話；逐字稿每句都附上時間。</p></div>
-            <div class="faq__item" data-hour-wrap><h3>一小時的會議大約多少錢？</h3><p>以<span data-hour-pack>180 天方案</span>計算，轉錄一小時錄音約 <span data-hour-asr-price>NT$7</span>，加上一份約 8,000 tokens 的摘要約 <span data-hour-price>NT$9</span>。</p></div>
-          <div class="faq__item"><h3>方案到期後會怎樣？</h3><p>方案從付款日起算，到最後一天結束。期間內沒用完的時數不保留，也不會自動續約；需要時再購買新的方案即可。同時有好幾個方案時，會先用最早到期的那一個。</p></div>
-          <div class="faq__item"><h3>可以上傳錄影檔嗎？</h3><p>可以。錄影檔用來轉錄，也可以選擇在你的瀏覽器裡比對畫面、換頁時留下投影片截圖；轉錄完成後只保留聲音和這些截圖，不保留影片。轉錄依錄音長度計算。</p></div>
+            <div class="faq__item" data-hour-wrap><h3>一小時的會議大約多少錢？</h3><p>以 <span data-hour-pack>180 天方案</span>計算，轉錄一小時錄音約 <span data-hour-asr-price>NT$7</span>，加上一份約 8,000 tokens 的摘要約 <span data-hour-price>NT$9</span>。</p></div>
+          <div class="faq__item"><h3>方案到期後會怎樣？</h3><p>方案從付款日起算到最後一天結束，沒用完的時數不保留，也不會自動續約。同時有好幾個方案時，先用最早到期的。</p></div>
+          <div class="faq__item"><h3>可以上傳錄影檔嗎？</h3><p>可以，也可以選擇在瀏覽器裡比對畫面、換頁時留下投影片截圖。轉錄完成後只保留聲音和截圖，不保留影片。</p></div>
           <div class="faq__item"><h3>退款怎麼處理？</h3><p>請見<a class="link" href="/terms" data-terms>購買條款與退款說明</a>。</p></div>
         </div>
       </div>
