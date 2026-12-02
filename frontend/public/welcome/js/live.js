@@ -1,7 +1,8 @@
 /* Minutes · 會議紀錄, the public page: fills the live facts from the site's own API.
    - GET /api/auth/state   { registration: boolean }  -> shows 建立帳號 and points buy links at /register
    - GET /api/auth/pricing { onSale, packages[{ id, points, price, validDays, name }], rates, methods[], termsUrl, contact, seller }
-   What is sold is a plan: a period of the service with an allowance (額度) to use in it.
+   What is sold is a plan: a period of the service with an allowance to use in it. The page never names that
+   allowance: it shows what it buys, hours of meetings with a summary each, and what an hour costs.
    The markup already holds sample plans and rates, so the page reads finished without the API;
    this only replaces them with the live values. In-page #links are pointed at the current address, so they
    stay on this page whether it is served at "/" or at "/welcome/" (the <base> would send them to /welcome/). */
@@ -29,8 +30,12 @@
   /** "標準方案" or "30 天方案" */
   var planName = function (p) { return (typeof p.name === 'string' && p.name.trim()) || (days(p) + ' 天方案'); };
   var days = function (p) { return p.validDays > 0 ? p.validDays : 30; };
-  /** The allowance of an hour's meeting: an hour of recording and one summary (30,000 tokens read, 8,000 written). */
-  var hourCost = function (r) { return (r.perMinute || 0) * 60 + 30 * (r.perKInput || 0) + 8 * (r.perKOutput || 0); };
+  /** A summary of an hour's meeting: 30,000 tokens read, 8,000 written (about 8,000 characters). */
+  var summaryCost = function (r) { return 30 * (r.perKInput || 0) + 8 * (r.perKOutput || 0); };
+  /** An hour of recording, transcribed. */
+  var asrCost = function (r) { return (r.perMinute || 0) * 60; };
+  /** An hour's meeting: an hour of recording and one summary. */
+  var hourCost = function (r) { return asrCost(r) + summaryCost(r); };
 
   function packageRow(p, onSale, r) {
     var li = doc.createElement('li');
@@ -43,7 +48,10 @@
     value.textContent = ntd(p.price);
     var line = doc.createElement('p');
     var hour = hourCost(r);
-    line.textContent = days(p) + ' 天內可用 ' + nf.format(p.points) + ' 額度' + (hour > 0 ? '，約 ' + hours(p.points / hour) + ' 小時的會議（含摘要）' : '');
+    var asr = asrCost(r);
+    line.textContent = hour > 0
+      ? days(p) + ' 天內約 ' + hours(p.points / hour) + ' 小時的會議：轉錄，並每小時寫一份約 8,000 字的摘要。' + (asr > 0 ? '只轉錄約 ' + hours(p.points / asr) + ' 小時。' : '')
+      : days(p) + ' 天內使用會議轉錄與摘要。';
     li.append(name, value, line);
     if (onSale) {
       var a = doc.createElement('a');
@@ -78,41 +86,34 @@
     }
     show('[data-price-from-wrap]', pkgs.length > 0);
 
-    // rates
-    if (typeof r.perMinute === 'number') setText('[data-rate="perMinute"]', nf.format(r.perMinute));
-    if (typeof r.perKInput === 'number') setText('[data-rate="perKInput"]', nf.format(r.perKInput));
-    if (typeof r.perKOutput === 'number') setText('[data-rate="perKOutput"]', nf.format(r.perKOutput));
+    // a summary, in minutes of transcription it uses as much as
+    if (r.perMinute > 0) setText('[data-sum-minutes]', nf.format(Math.round(summaryCost(r) / r.perMinute)));
+    // what an hour's meeting costs on the plan that makes it cheapest
     if (typeof r.perMinute === 'number') {
-      var asrHour = r.perMinute * 60;
       var fullHour = hourCost(r);
-      setText('[data-hour-points]', nf.format(Math.ceil(asrHour)));
-      setText('[data-hour-total]', nf.format(Math.ceil(fullHour)));
-      // an hour's meeting on the plan that makes it cheapest
       var best = pkgs.slice().sort(function (x, y) { return x.price / x.points - y.price / y.points; })[0];
       if (best && fullHour > 0) {
         setText('[data-hour-pack]', planName(best));
+        setText('[data-hour-asr-price]', ntd(asrCost(r) * best.price / best.points));
         setText('[data-hour-price]', ntd(fullHour * best.price / best.points));
       }
-      show('[data-hour-price-wrap]', !!best && fullHour > 0);
-      show('[data-hour-wrap]', fullHour > 0);
+      show('[data-hour-wrap]', !!best && fullHour > 0);
     }
 
     // the one-hour example beside the plans: the real rates, and the smallest plan that covers the hour
     if (typeof r.perMinute === 'number' && pkgs.length) {
-      var asr = r.perMinute * 60;
-      var sum = 30 * (r.perKInput || 0) + 8 * (r.perKOutput || 0);
+      var asr = asrCost(r);
+      var sum = summaryCost(r);
       var total = asr + sum;
       var bySize = pkgs.slice().sort(function (x, y) { return x.points - y.points; });
       var pack = bySize.filter(function (p) { return p.points >= total; })[0] || bySize[bySize.length - 1];
-      var pts = function (n) { return new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 1 }).format(Math.round(n * 10) / 10); };
+      var unit = pack.price / pack.points;
       setText('[data-ex-pack-name]', planName(pack));
-      setText('[data-ex-pack2]', nf.format(pack.points));
       setText('[data-ex-pack-price]', ntd(pack.price));
-      setText('[data-ex-asr]', pts(asr));
-      setText('[data-ex-sum]', pts(sum));
-      setText('[data-ex-left]', pts(pack.points - total));
-      setText('[data-ex-total]', pts(total));
-      setText('[data-ex-ntd]', ntd(total * pack.price / pack.points));
+      setText('[data-ex-pack-hours]', total > 0 ? hours(pack.points / total) : '–');
+      setText('[data-ex-asr-ntd]', ntd(asr * unit));
+      setText('[data-ex-sum-ntd]', ntd(sum * unit));
+      setText('[data-ex-ntd]', ntd(total * unit));
     }
     show('[data-example]', pkgs.length > 0);
 
