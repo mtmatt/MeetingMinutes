@@ -143,6 +143,27 @@ describe("slides", () => {
     const after = (await (await c.get(`/api/meetings/${id}`)).json()) as any;
     expect(after.meeting.slides).toHaveLength(1);
 
+    // Several at once (the repeats the browser found): only this meeting's, each once.
+    const status = (db.query("SELECT status FROM meetings WHERE id = $id").get({ id }) as { status: string }).status;
+    db.query("UPDATE meetings SET status = 'uploading' WHERE id = $id").run({ id });
+    for (const [k, at] of [["slide-key-0101", 10], ["slide-key-0102", 11], ["slide-key-0103", 12]] as const) {
+      expect((await sendSlide(c, id, at, k, jpeg(1280, 720))).status).toBe(201);
+    }
+    db.query("UPDATE meetings SET status = $s WHERE id = $id").run({ id, s: status });
+    const listed = ((await (await c.get(`/api/meetings/${id}`)).json()) as any).meeting.slides as { id: string; at: number }[];
+    expect(listed.map((s) => s.at)).toEqual([2, 10, 11, 12]);
+    const repeats = listed.filter((s) => s.at === 11 || s.at === 12).map((s) => s.id);
+    // Not someone else's; nothing given; too many.
+    expect((await other.post(`/api/meetings/${id}/slides/delete`, { ids: repeats })).status).toBe(404);
+    expect((await c.post(`/api/meetings/${id}/slides/delete`, { ids: [] })).status).toBe(422);
+    expect((await c.post(`/api/meetings/${id}/slides/delete`, { ids: Array.from({ length: 301 }, (_, i) => `x${i}`) })).status).toBe(422);
+    const removed = await c.post(`/api/meetings/${id}/slides/delete`, { ids: [...repeats, repeats[0], "no-such-picture"] });
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toEqual({ deleted: 2 });
+    const left = ((await (await c.get(`/api/meetings/${id}`)).json()) as any).meeting.slides as { at: number }[];
+    expect(left.map((s) => s.at)).toEqual([2, 10]);
+    for (const sid of repeats) expect((await c.get(`/api/meetings/${id}/slides/${sid}`)).status).toBe(404);
+
     // Deleting the meeting deletes its pictures.
     expect(existsSync(slidesDir(id))).toBe(true);
     expect((await c.del(`/api/meetings/${id}`)).status).toBe(200);

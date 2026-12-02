@@ -253,10 +253,22 @@
   border-radius: var(--radius-m);
   background: var(--surface);
 }
+.slides-overview-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.slides-overview-action {
+  flex: none;
+  margin-right: 8px;
+}
 .slides-overview-head {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1;
+  min-width: 0;
   width: 100%;
   padding: 8px 12px;
   border: 0;
@@ -636,4 +648,48 @@
   margin-top: 6px;
   font-size: var(--step--1);
   color: var(--ink-3);
+}
+
+/* ------------------------------------------- meeting page: removing repeated slides */
+
+.slides-dedupe-reading {
+  display: grid;
+  gap: 10px;
+  padding: 4px 0 8px;
+}
+.slides-dedupe-reading p {
+  margin: 0;
+}
+.slides-dedupe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 8px;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.slides-dedupe-grid > li {
+  position: relative;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.slides-dedupe-grid img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+}
+.slides-dedupe-merged {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink, #fff);
+  font-size: 0.7rem;
+  line-height: 1.6;
 }

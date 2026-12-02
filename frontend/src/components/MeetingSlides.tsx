@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Images, Maximize2, Play, Trash2 } from "lucide-react";
+import { ChevronDown, CopyMinus, Images, Maximize2, Play, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { MeetingDetail, Slide } from "../api/types";
 import { useI18n } from "../i18n";
 import { clock } from "../lib/format";
 import { usePlayer } from "../lib/player";
-import { useConfirm } from "./Modal";
+import { findRepeatedSlides } from "../lib/slides";
+import { Modal, useConfirm } from "./Modal";
 import { SlideLightbox } from "./SlideLightbox";
 import { useToast } from "./Toast";
 
@@ -103,6 +104,7 @@ export function SlidesOverview({ meeting, onOpen }: { meeting: MeetingDetail; on
   // Open unless chosen otherwise; on a phone or a short window it starts folded (the toolbar it sits
   // in stays on screen, and with the player below it would leave little room for the transcript).
   const [open, setOpen] = useState(() => readFlag(OVERVIEW_KEY, !window.matchMedia?.("(max-width: 640px), (max-height: 819px)").matches));
+  const [dedupe, setDedupe] = useState(false);
   const listRef = useRef<HTMLOListElement>(null);
 
   // The slide on screen stays in view in the row (the row scrolls, never the page).
@@ -123,12 +125,19 @@ export function SlidesOverview({ meeting, onOpen }: { meeting: MeetingDetail; on
   };
   return (
     <section className={`slides-overview ${open ? "is-open" : ""}`} aria-label={t("slides.overviewTitle")}>
-      <button type="button" className="slides-overview-head" onClick={toggle} aria-expanded={open}>
-        <Images aria-hidden="true" />
-        <span className="smallcaps">{t("slides.overviewTitle")}</span>
-        <span className="faint">{current >= 0 ? t("slides.overviewNow", { n: current + 1, total: slides.length }) : t("slides.countShort", { n: slides.length })}</span>
-        <ChevronDown className="slides-overview-chevron" aria-hidden="true" />
-      </button>
+      <div className="slides-overview-bar">
+        <button type="button" className="slides-overview-head" onClick={toggle} aria-expanded={open}>
+          <Images aria-hidden="true" />
+          <span className="smallcaps">{t("slides.overviewTitle")}</span>
+          <span className="faint">{current >= 0 ? t("slides.overviewNow", { n: current + 1, total: slides.length }) : t("slides.countShort", { n: slides.length })}</span>
+          <ChevronDown className="slides-overview-chevron" aria-hidden="true" />
+        </button>
+        {open && slides.length > 1 && (
+          <button type="button" className="btn btn-ghost btn-sm slides-overview-action" onClick={() => setDedupe(true)} title={t("slides.dedupeHint")}>
+            <CopyMinus aria-hidden="true" /> {t("slides.dedupe")}
+          </button>
+        )}
+      </div>
       {open && (
         <ol className="slides-overview-list" ref={listRef}>
           {slides.map((sl, i) => (
@@ -144,7 +153,120 @@ export function SlidesOverview({ meeting, onOpen }: { meeting: MeetingDetail; on
           ))}
         </ol>
       )}
+      {dedupe && <SlidesDedupe meeting={meeting} onClose={() => setDedupe(false)} />}
     </section>
+  );
+}
+
+/**
+ * Find the pictures that show the same slide as the one before them (read in this browser, by the
+ * rule capture uses), show what would stay, and remove the repeats. For meetings whose slides were
+ * captured from a meeting window before that rule, which could keep one slide dozens of times.
+ */
+function SlidesDedupe({ meeting, onClose }: { meeting: MeetingDetail; onClose: () => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const qc = useQueryClient();
+  // The slides as they were when this opened: what was compared is what is removed.
+  const [slides] = useState(() => meeting.slides ?? []);
+  const long = (meeting.durationSec ?? 0) >= 3600;
+  const [read, setRead] = useState(0);
+  const [repeats, setRepeats] = useState<number[] | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    findRepeatedSlides(
+      slides.map((s) => slideUrl(meeting.id, s.id)),
+      { signal: ac.signal, onProgress: setRead },
+    )
+      .then(setRepeats)
+      .catch((e) => {
+        if (!ac.signal.aborted) {
+          toast.error(e);
+          onClose();
+        }
+      });
+    return () => ac.abort();
+    // Once, for the slides as they were when this opened.
+  }, []);
+
+  // Each slide that stays, with how many repeats of it follow.
+  const kept = useMemo(() => {
+    if (!repeats) return [];
+    const gone = new Set(repeats);
+    const out: { slide: Slide; merged: number }[] = [];
+    slides.forEach((s, i) => {
+      if (gone.has(i) && out.length) out[out.length - 1]!.merged++;
+      else out.push({ slide: s, merged: 0 });
+    });
+    return out;
+  }, [repeats, slides]);
+
+  const remove = async () => {
+    if (!repeats?.length) return;
+    setBusy(true);
+    try {
+      const { deleted } = await api.deleteSlides(
+        meeting.id,
+        repeats.map((i) => slides[i]!.id),
+      );
+      await qc.invalidateQueries({ queryKey: ["meeting", meeting.id] });
+      toast.show(t("slides.dedupeDone", { n: deleted }));
+      onClose();
+    } catch (e) {
+      toast.error(e);
+      setBusy(false);
+    }
+  };
+
+  const found = repeats != null && repeats.length > 0;
+  return (
+    <Modal
+      wide
+      title={t("slides.dedupeTitle")}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose} disabled={busy}>
+            {found ? t("common.cancel") : t("common.close")}
+          </button>
+          {found && (
+            <button className="btn btn-primary" onClick={() => void remove()} disabled={busy}>
+              <Trash2 /> {t("slides.dedupeConfirm", { n: repeats.length })}
+            </button>
+          )}
+        </>
+      }
+    >
+      {repeats == null ? (
+        <div className="slides-dedupe-reading" role="status">
+          <p className="faint">{t("slides.dedupeReading", { done: read, total: slides.length })}</p>
+          <div className="progress">
+            <span style={{ width: `${(read / Math.max(1, slides.length)) * 100}%` }} />
+          </div>
+        </div>
+      ) : !found ? (
+        <p>{t("slides.dedupeNone")}</p>
+      ) : (
+        <>
+          <p>{t("slides.dedupeFound", { total: slides.length, n: repeats.length, kept: kept.length })}</p>
+          <ol className="slides-dedupe-grid" aria-label={t("slides.dedupeKeptLabel")}>
+            {kept.map(({ slide, merged }) => (
+              <li key={slide.id}>
+                <img src={slideUrl(meeting.id, slide.id)} alt={t("slides.thumbAlt", { t: clock(slide.at, long) })} width={slide.width} height={slide.height} decoding="async" />
+                <span className="slides-overview-time mono">{clock(slide.at, long)}</span>
+                {merged > 0 && (
+                  <span className="slides-dedupe-merged mono" title={t("slides.dedupeMerged", { n: merged })} aria-label={t("slides.dedupeMerged", { n: merged })}>
+                    +{merged}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </Modal>
   );
 }
 

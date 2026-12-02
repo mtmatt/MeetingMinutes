@@ -8,7 +8,7 @@
  * and saved as a compact JPEG. Only these pictures are uploaded; the video
  * itself never needs to leave the computer for this.
  */
-import { ChangeDetector, SIG_H, SIG_N, SIG_W, type Region } from "./slideDetector";
+import { ChangeDetector, SIG_H, SIG_N, SIG_W, repeatedSlides, type Region } from "./slideDetector";
 
 export type { Region } from "./slideDetector";
 export { MAX_SLIDES } from "./slideDetector";
@@ -510,6 +510,44 @@ export class ScreenWatcher {
 
   stop() {
     this.release();
+  }
+}
+
+// ------------------------------------------------------- saved slides
+
+/**
+ * Which of a meeting's saved pictures (their addresses, in the order they appeared) show the same
+ * slide as the one before them, by the rule capture now uses: their indexes. Pictures kept before
+ * that rule, from a meeting window recorded with its cameras, could repeat a slide many times. Read
+ * here, one at a time; `onProgress` is told how many have been read. A picture that cannot be read
+ * is kept.
+ */
+export async function findRepeatedSlides(urls: string[], opts: { signal: AbortSignal; onProgress: (done: number) => void }): Promise<number[]> {
+  const signer = new Signer();
+  try {
+    const signatures: (Uint8Array | null)[] = [];
+    for (const url of urls) {
+      if (opts.signal.aborted) throw new DOMException("Aborted", "AbortError");
+      let grey: Uint8Array | null = null;
+      try {
+        const res = await fetch(url, { signal: opts.signal, credentials: "same-origin" });
+        if (res.ok) {
+          const bitmap = await createImageBitmap(await res.blob());
+          try {
+            grey = signer.sign(bitmap).grey;
+          } finally {
+            bitmap.close();
+          }
+        }
+      } catch (e) {
+        if (opts.signal.aborted) throw e;
+      }
+      signatures.push(grey);
+      opts.onProgress(signatures.length);
+    }
+    return repeatedSlides(signatures);
+  } finally {
+    signer.dispose();
   }
 }
 
