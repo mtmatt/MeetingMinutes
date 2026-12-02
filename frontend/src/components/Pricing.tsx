@@ -17,8 +17,8 @@ function hoursText(h: number, locale: string): string {
   return (Math.floor(h * 10) / 10).toLocaleString(locale === "zh-TW" ? "zh-TW" : "en", { maximumFractionDigits: 1 });
 }
 
-/** About how many characters a typical hour's summary is (one token a character, roughly). */
-const SUMMARY_CHARS = TYPICAL_HOUR.output;
+/** The tokens a typical hour's summary writes: said in tokens, since a Chinese character is often several. */
+const SUMMARY_TOKENS = TYPICAL_HOUR.output;
 
 /** "標準方案", or "30 天方案" when the plan has no name. */
 export function usePlanName() {
@@ -33,7 +33,7 @@ export function usePlanName() {
 export function Rates({ rates }: { rates: RateTable }) {
   const { t, locale } = useI18n();
   const summary = (TYPICAL_HOUR.input / 1000) * rates.perKInput + (TYPICAL_HOUR.output / 1000) * rates.perKOutput;
-  const chars = SUMMARY_CHARS.toLocaleString(locale === "zh-TW" ? "zh-TW" : "en");
+  const tokens = SUMMARY_TOKENS.toLocaleString(locale === "zh-TW" ? "zh-TW" : "en");
   return (
     <dl className="billing-rates">
       <dt>{t("billing.rateTranscription")}</dt>
@@ -43,8 +43,8 @@ export function Rates({ rates }: { rates: RateTable }) {
         {summary <= 0
           ? t("billing.rateFree")
           : rates.perMinute > 0
-            ? t("billing.rateSummaryMinutes", { chars, minutes: Math.max(1, Math.round(summary / rates.perMinute)) })
-            : t("billing.rateSummaryLength", { chars })}
+            ? t("billing.rateSummaryMinutes", { tokens, minutes: Math.max(1, Math.round(summary / rates.perMinute)) })
+            : t("billing.rateSummaryLength", { tokens })}
       </dd>
     </dl>
   );
@@ -78,7 +78,7 @@ export function PackageCard({ p, packages, rates, children }: { p: CreditPackage
   const hourPoints = pointsPerMeetingHour(rates);
   const asrHour = rates.perMinute * 60;
   const summariesPriced = rates.perKInput > 0 || rates.perKOutput > 0;
-  const chars = SUMMARY_CHARS.toLocaleString(locale === "zh-TW" ? "zh-TW" : "en");
+  const tokens = SUMMARY_TOKENS.toLocaleString(locale === "zh-TW" ? "zh-TW" : "en");
   return (
     <div className="billing-package">
       <div className="billing-package-name">{planName(p)}</div>
@@ -96,7 +96,7 @@ export function PackageCard({ p, packages, rates, children }: { p: CreditPackage
       <div className="billing-package-hours">
         {hourPoints > 0 ? (
           <>
-            <span>{summariesPriced ? t("billing.hoursWithSummary", { chars }) : t("billing.hoursTranscribed")}</span>
+            <span>{summariesPriced ? t("billing.hoursWithSummary", { tokens }) : t("billing.hoursTranscribed")}</span>
             {summariesPriced && asrHour > 0 && <span>{t("billing.hoursTranscriptOnly", { hours: hoursText(p.points / asrHour, locale) })}</span>}
           </>
         ) : (

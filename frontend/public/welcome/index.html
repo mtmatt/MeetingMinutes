@@ -183,7 +183,7 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
             <div class="excard__head"><span>一場一小時的會議</span><span class="excard__tag">試算</span></div>
             <ol class="excard__rows">
               <li><span class="excard__what"><b>轉錄</b><small>錄音 60 分鐘，逐字稿附時間與發言者</small></span><span class="excard__num" data-ex-asr-ntd>NT$12</span></li>
-              <li><span class="excard__what"><b>會議紀錄摘要</b><small>一份，約 8,000 字</small></span><span class="excard__num" data-ex-sum-ntd>NT$4</span></li>
+              <li><span class="excard__what"><b>會議紀錄摘要</b><small>一份，輸出約 8,000 tokens</small></span><span class="excard__num" data-ex-sum-ntd>NT$4</span></li>
             </ol>
             <div class="excard__foot"><span>合計</span><span class="excard__num" data-ex-ntd>NT$16</span></div>
             <p class="excard__note">以 <span data-ex-pack-name>30 天方案</span>（<span data-ex-pack-price>NT$100</span>，約 <span data-ex-pack-hours>6.2</span> 小時）依目前的價格試算</p>
@@ -338,13 +338,13 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
         <div class="span-6">
           <p data-sale-soon hidden>即將開放購買</p>
           <ul class="rows prices" data-prices>
-            <li data-pkg="p500"><span class="rows__name">30 天方案</span><span class="rows__value">NT$100</span><p>30 天內約 6.2 小時的會議：轉錄，並每小時寫一份約 8,000 字的摘要。只轉錄約 8.3 小時。</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
-            <li data-pkg="p2000"><span class="rows__name">90 天方案</span><span class="rows__value">NT$300</span><p>90 天內約 24.7 小時的會議：轉錄，並每小時寫一份約 8,000 字的摘要。只轉錄約 33.3 小時。</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
-            <li data-pkg="p5000"><span class="rows__name">180 天方案</span><span class="rows__value">NT$600</span><p>180 天內約 61.7 小時的會議：轉錄，並每小時寫一份約 8,000 字的摘要。只轉錄約 83.3 小時。</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
+            <li data-pkg="p500"><span class="rows__name">30 天方案</span><span class="rows__value">NT$100</span><p>30 天內約 6.2 小時的會議：轉錄，並每小時寫一份約 8,000 tokens 的摘要。只轉錄約 8.3 小時。</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
+            <li data-pkg="p2000"><span class="rows__name">90 天方案</span><span class="rows__value">NT$300</span><p>90 天內約 24.7 小時的會議：轉錄，並每小時寫一份約 8,000 tokens 的摘要。只轉錄約 33.3 小時。</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
+            <li data-pkg="p5000"><span class="rows__name">180 天方案</span><span class="rows__value">NT$600</span><p>180 天內約 61.7 小時的會議：轉錄，並每小時寫一份約 8,000 tokens 的摘要。只轉錄約 83.3 小時。</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
           </ul>
           <p data-prices-none hidden>目前沒有公開販售的方案，請聯絡我們。</p>
           <div class="price-notes">
-            <p>轉錄和摘要共用同一個方案：轉錄依錄音長度按秒計算，摘要依長度計算（一份約 8,000 字的摘要，用量約等於 <span data-sum-minutes>21</span> 分鐘的轉錄）。錄音較長、摘要較少時，可用的時數會比上面多；同一段錄音寫好幾份摘要則會少一些。失敗的工作不計。</p>
+            <p>轉錄和摘要共用同一個方案：轉錄依錄音長度按秒計算，摘要依模型讀寫的 token 數計算，一份輸出約 8,000 tokens 的摘要，用量約等於 <span data-sum-minutes>21</span> 分鐘的轉錄。token 是模型計算文字的單位，中文一個字常占一到數個 token，所以摘要的實際字數會比 8,000 少。錄音較長、摘要較少時，可用的時數會比上面多；同一段錄音寫好幾份摘要則會少一些。失敗的工作不計。</p>
             <p>方案自付款日起算，期間結束時沒用完的部分不保留，也不能轉讓或兌換現金。</p>
             <p>付款在綠界科技（ECPay）的頁面完成，可用<span data-methods>信用卡、ATM 轉帳或超商代碼</span>。所有價格以新台幣（NT$）計價，已含稅。</p>
             <a class="link" href="/pricing">查看完整方案與說明</a>
@@ -355,7 +355,7 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
             <div class="excard__head"><span>一場一小時的會議</span><span class="excard__tag">試算</span></div>
             <ol class="excard__rows">
               <li><span class="excard__what"><b>轉錄</b><small>錄音 60 分鐘，逐字稿附時間與發言者</small></span><span class="excard__num" data-ex-asr-ntd>NT$12</span></li>
-              <li><span class="excard__what"><b>會議紀錄摘要</b><small>一份，約 8,000 字</small></span><span class="excard__num" data-ex-sum-ntd>NT$4</span></li>
+              <li><span class="excard__what"><b>會議紀錄摘要</b><small>一份，輸出約 8,000 tokens</small></span><span class="excard__num" data-ex-sum-ntd>NT$4</span></li>
             </ol>
             <div class="excard__foot"><span>合計</span><span class="excard__num" data-ex-ntd>NT$16</span></div>
             <p class="excard__note">以 <span data-ex-pack-name>30 天方案</span>（<span data-ex-pack-price>NT$100</span>，約 <span data-ex-pack-hours>6.2</span> 小時）依目前的價格試算</p>
@@ -374,7 +374,7 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
       </div>
         <div class="faq">
           <div class="faq__item"><h3>支援哪些語言？</h3><p>中文（華語）、英文，和中英夾雜的對話；逐字稿每句都附上時間。</p></div>
-            <div class="faq__item" data-hour-wrap><h3>一小時的會議大約多少錢？</h3><p>以<span data-hour-pack>180 天方案</span>計算，轉錄一小時錄音約 <span data-hour-asr-price>NT$7</span>，加上一份約 8,000 字的摘要約 <span data-hour-price>NT$10</span>。</p></div>
+            <div class="faq__item" data-hour-wrap><h3>一小時的會議大約多少錢？</h3><p>以<span data-hour-pack>180 天方案</span>計算，轉錄一小時錄音約 <span data-hour-asr-price>NT$7</span>，加上一份約 8,000 tokens 的摘要約 <span data-hour-price>NT$10</span>。</p></div>
           <div class="faq__item"><h3>方案到期後會怎樣？</h3><p>方案從付款日起算，到最後一天結束。期間內沒用完的時數不保留，也不會自動續約；需要時再購買新的方案即可。同時有好幾個方案時，會先用最早到期的那一個。</p></div>
           <div class="faq__item"><h3>可以上傳錄影檔嗎？</h3><p>可以。錄影檔用來轉錄，也可以選擇在你的瀏覽器裡比對畫面、換頁時留下投影片截圖；轉錄完成後只保留聲音和這些截圖，不保留影片。轉錄依錄音長度計算。</p></div>
           <div class="faq__item"><h3>退款怎麼處理？</h3><p>請見<a class="link" href="/terms" data-terms>購買條款與退款說明</a>。</p></div>

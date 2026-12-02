@@ -30,7 +30,7 @@
   /** "標準方案" or "30 天方案" */
   var planName = function (p) { return (typeof p.name === 'string' && p.name.trim()) || (days(p) + ' 天方案'); };
   var days = function (p) { return p.validDays > 0 ? p.validDays : 30; };
-  /** A summary of an hour's meeting: 30,000 tokens read, 8,000 written (about 8,000 characters). */
+  /** A summary of an hour's meeting: 30,000 tokens read, 8,000 written (said in tokens: a Chinese character is often several). */
   var summaryCost = function (r) { return 30 * (r.perKInput || 0) + 8 * (r.perKOutput || 0); };
   /** An hour of recording, transcribed. */
   var asrCost = function (r) { return (r.perMinute || 0) * 60; };
@@ -50,7 +50,7 @@
     var hour = hourCost(r);
     var asr = asrCost(r);
     line.textContent = hour > 0
-      ? days(p) + ' 天內約 ' + hours(p.points / hour) + ' 小時的會議：轉錄，並每小時寫一份約 8,000 字的摘要。' + (asr > 0 ? '只轉錄約 ' + hours(p.points / asr) + ' 小時。' : '')
+      ? days(p) + ' 天內約 ' + hours(p.points / hour) + ' 小時的會議：轉錄，並每小時寫一份約 8,000 tokens 的摘要。' + (asr > 0 ? '只轉錄約 ' + hours(p.points / asr) + ' 小時。' : '')
       : days(p) + ' 天內使用會議轉錄與摘要。';
     li.append(name, value, line);
     if (onSale) {
