@@ -6,7 +6,8 @@ import { api } from "../api/client";
 import type { Locale, UsageRange, UsageReport, UsageTokenGroup } from "../api/types";
 import { useI18n, type TKey } from "../i18n";
 import { useAuth } from "../lib/auth";
-import { bytes, pointsText } from "../lib/format";
+import { bytes } from "../lib/format";
+import { useAmount } from "../lib/billing";
 
 /**
  * The usage dashboard: how much recording was transcribed and how many summaries were
@@ -42,6 +43,7 @@ function compact(n: number, locale: Locale): string {
 
 export function UsagePage() {
   const i18n = useI18n();
+  const amount = useAmount();
   const { t, locale } = i18n;
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
@@ -131,30 +133,30 @@ export function UsagePage() {
               <OverTime r={r} />
               <div className="usage-grid">
                 <Breakdown title={t("usage.byLanguage")} hint={t("usage.byRecordingHint")}>
-                  <Bars rows={r.languages.map((g) => ({ label: languageLabel(g.key, i18n), value: g.points, text: pointsText(g.points, locale), sub: `${hoursText(g.sec, locale)} · ${t("usage.times", { n: g.count })}` }))} />
+                  <Bars rows={r.languages.map((g) => ({ label: languageLabel(g.key, i18n), value: g.points, text: amount(g.points), sub: `${hoursText(g.sec, locale)} · ${t("usage.times", { n: g.count })}` }))} />
                 </Breakdown>
                 <Breakdown title={t("usage.byLength")} hint={t("usage.byLengthHint")}>
-                  <Bars rows={r.lengths.map((g) => ({ label: t(`usage.len.${g.key}` as TKey), value: g.points, text: pointsText(g.points, locale), sub: g.count ? `${t("usage.times", { n: g.count })} · ${hoursText(g.sec, locale)}` : t("usage.times", { n: 0 }) }))} />
+                  <Bars rows={r.lengths.map((g) => ({ label: t(`usage.len.${g.key}` as TKey), value: g.points, text: amount(g.points), sub: g.count ? `${t("usage.times", { n: g.count })} · ${hoursText(g.sec, locale)}` : t("usage.times", { n: 0 }) }))} />
                 </Breakdown>
                 <Breakdown title={t("usage.byWeekday")} hint={t("usage.byWeekdayHint")}>
-                  <Bars rows={r.weekdays.map((g) => ({ label: t(`usage.wd.${g.key}` as TKey), value: g.points, text: pointsText(g.points, locale), sub: `${hoursText(g.sec, locale)} · ${t("usage.times", { n: g.count })}` }))} />
+                  <Bars rows={r.weekdays.map((g) => ({ label: t(`usage.wd.${g.key}` as TKey), value: g.points, text: amount(g.points), sub: `${hoursText(g.sec, locale)} · ${t("usage.times", { n: g.count })}` }))} />
                 </Breakdown>
                 <Breakdown title={t("usage.byTemplate")} hint={t("usage.byTemplateHint")}>
-                  {r.templates.length ? <Bars rows={tokenRows(r.templates, (k) => k || t("usage.customPrompt"), t, locale)} /> : <p className="faint usage-none">{t("usage.noSummaries")}</p>}
+                  {r.templates.length ? <Bars rows={tokenRows(r.templates, (k) => k || t("usage.customPrompt"), t, locale, amount)} /> : <p className="faint usage-none">{t("usage.noSummaries")}</p>}
                 </Breakdown>
                 {r.models.length > 0 && user?.role === "admin" && (
                   <Breakdown title={t("usage.byModel")} hint={t("usage.byModelHint")}>
-                    <Bars rows={tokenRows(r.models, (k) => k || t("usage.unknown"), t, locale)} />
+                    <Bars rows={tokenRows(r.models, (k) => k || t("usage.unknown"), t, locale, amount)} />
                   </Breakdown>
                 )}
                 {r.showPoints && (
                   <Breakdown title={t("usage.pointsWhere")} hint={t("usage.pointsWhereHint")}>
                     <Bars
                       rows={[
-                        { label: t("billing.rateTranscription"), value: r.totals.pointsTranscription, text: pointsText(r.totals.pointsTranscription, locale), sub: hoursText(r.totals.sec, locale) },
-                        { label: t("billing.rateSummary"), value: r.totals.pointsSummary, text: pointsText(r.totals.pointsSummary, locale), sub: t("usage.summariesN", { n: r.totals.summaries }) },
+                        { label: t("billing.rateTranscription"), value: r.totals.pointsTranscription, text: amount(r.totals.pointsTranscription), sub: hoursText(r.totals.sec, locale) },
+                        { label: t("billing.rateSummary"), value: r.totals.pointsSummary, text: amount(r.totals.pointsSummary), sub: t("usage.summariesN", { n: r.totals.summaries }) },
                         ...(r.totals.refinements
-                          ? [{ label: t("usage.refine"), value: r.totals.pointsRefine ?? 0, text: pointsText(r.totals.pointsRefine ?? 0, locale), sub: t("usage.refinementsN", { n: r.totals.refinements }) }]
+                          ? [{ label: t("usage.refine"), value: r.totals.pointsRefine ?? 0, text: amount(r.totals.pointsRefine ?? 0), sub: t("usage.refinementsN", { n: r.totals.refinements }) }]
                           : []),
                       ]}
                     />
@@ -197,11 +199,11 @@ function languageLabel(key: string, i18n: ReturnType<typeof useI18n>): string {
     .join(" + ");
 }
 
-function tokenRows(groups: UsageTokenGroup[], label: (k: string) => string, t: ReturnType<typeof useI18n>["t"], locale: Locale) {
+function tokenRows(groups: UsageTokenGroup[], label: (k: string) => string, t: ReturnType<typeof useI18n>["t"], locale: Locale, amount: (milli: number) => string) {
   return groups.map((g) => ({
     label: label(g.key),
     value: g.points,
-    text: pointsText(g.points, locale),
+    text: amount(g.points),
     sub: [t("usage.summariesN", { n: g.count }), g.input + g.output ? t("usage.tokensShort", { input: compact(g.input, locale), output: compact(g.output, locale) }) : ""]
       .filter(Boolean)
       .join(" · "),
@@ -210,6 +212,7 @@ function tokenRows(groups: UsageTokenGroup[], label: (k: string) => string, t: R
 
 function Tiles({ r }: { r: UsageReport }) {
   const { t, locale } = useI18n();
+  const amount = useAmount();
   const x = r.totals;
   const retranscribed = x.transcriptions - x.meetings;
   // Nothing here was charged (a free account): the figure is what the work comes to at the rates.
@@ -219,10 +222,10 @@ function Tiles({ r }: { r: UsageReport }) {
       <Tile
         icon={<Coins />}
         label={estimated ? t("usage.pointsEstimated") : t("usage.points")}
-        value={pointsText(x.pointsTranscription + x.pointsSummary + (x.pointsRefine ?? 0), locale)}
+        value={amount(x.pointsTranscription + x.pointsSummary + (x.pointsRefine ?? 0))}
       >
-        {t("usage.pointsSplit", { transcription: pointsText(x.pointsTranscription, locale), summary: pointsText(x.pointsSummary, locale) })}
-        {(x.pointsRefine ?? 0) > 0 && t("usage.pointsSplitRefine", { refine: pointsText(x.pointsRefine!, locale) })}
+        {t("usage.pointsSplit", { transcription: amount(x.pointsTranscription), summary: amount(x.pointsSummary) })}
+        {(x.pointsRefine ?? 0) > 0 && t("usage.pointsSplitRefine", { refine: amount(x.pointsRefine!) })}
       </Tile>
       <Tile icon={<Clock />} label={t("usage.recorded")} value={hoursText(x.sec, locale)}>
         {t("usage.meetingsN", { n: x.meetings })}
@@ -253,6 +256,7 @@ function Tile({ icon, label, value, children }: { icon: ReactNode; label: string
 /** One measure at a time over the period, a bar a day or a month; hovering a bar shows all of them. */
 function OverTime({ r }: { r: UsageReport }) {
   const { t, locale } = useI18n();
+  const amount = useAmount();
   const [metric, setMetric] = useState<Metric>("points");
   const [hover, setHover] = useState<number | null>(null);
   const m: Metric = metric === "points" && !r.showPoints ? "sec" : metric;
@@ -263,7 +267,7 @@ function OverTime({ r }: { r: UsageReport }) {
   const scaled = max / unit;
   const step = scaled > 0 ? 10 ** Math.floor(Math.log10(scaled)) : 1;
   const top = Math.max(1, Math.ceil(scaled / step) * step) * unit;
-  const topText = m === "sec" ? hoursText(top, locale) : m === "points" ? pointsText(top, locale) : top.toLocaleString();
+  const topText = m === "sec" ? hoursText(top, locale) : m === "points" ? amount(top) : top.toLocaleString();
   const label = (key: string) => {
     if (r.by === "month") {
       const [y, mo] = key.split("-");
@@ -344,7 +348,7 @@ function OverTime({ r }: { r: UsageReport }) {
               {r.showPoints && (
                 <span className="usage-tip-row">
                   <span>{t("usage.points")}</span>
-                  <span>{pointsText(active.points, locale)}</span>
+                  <span>{amount(active.points)}</span>
                 </span>
               )}
             </div>
@@ -394,6 +398,7 @@ function Bars({ rows }: { rows: { label: string; value: number; text: string; su
 
 function TopMeetings({ r, own }: { r: UsageReport; own: boolean }) {
   const { t, locale } = useI18n();
+  const amount = useAmount();
   if (!r.top.length) return null;
   return (
     <section className="card usage-card">
@@ -419,7 +424,7 @@ function TopMeetings({ r, own }: { r: UsageReport; own: boolean }) {
                 <td className="num">{hoursText(m.sec, locale)}</td>
                 <td className="num mono usage-opt">{m.transcriptions}</td>
                 <td className="num mono usage-opt">{m.summaries}</td>
-                {r.showPoints && <td className="num">{pointsText(m.points, locale)}</td>}
+                {r.showPoints && <td className="num">{amount(m.points)}</td>}
               </tr>
             ))}
           </tbody>
@@ -431,6 +436,7 @@ function TopMeetings({ r, own }: { r: UsageReport; own: boolean }) {
 
 function ByUser({ r, onPick }: { r: UsageReport; onPick: (id: string) => void }) {
   const { t, locale } = useI18n();
+  const amount = useAmount();
   if (!r.byUser?.length) return null;
   return (
     <section className="card usage-card">
@@ -462,7 +468,7 @@ function ByUser({ r, onPick }: { r: UsageReport; onPick: (id: string) => void })
                 <td className="num">{hoursText(u.sec, locale)}</td>
                 <td className="num mono usage-opt">{u.transcriptions}</td>
                 <td className="num mono usage-opt">{u.summaries}</td>
-                <td className="num">{u.points ? pointsText(u.points, locale) : "–"}</td>
+                <td className="num">{u.points ? amount(u.points) : "–"}</td>
               </tr>
             ))}
           </tbody>

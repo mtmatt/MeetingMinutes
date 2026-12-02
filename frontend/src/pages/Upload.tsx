@@ -17,8 +17,8 @@ import { takePendingFile } from "../lib/pendingFile";
 import { classifyUploadError, type UploadFailure } from "../lib/errors";
 import { useAuth } from "../lib/auth";
 import { downloadBlob } from "../lib/download";
-import { useBilling } from "../lib/billing";
-import { pointsText, transcriptionCost } from "../lib/format";
+import { useBilling, useAmount } from "../lib/billing";
+import { transcriptionCost } from "../lib/format";
 import { SlideOption, useSlidesChoice } from "../components/SlideOption";
 import { GlossaryPicker } from "../components/GlossaryPicker";
 import { SlideStrip } from "../components/SlideStrip";
@@ -976,6 +976,7 @@ function SlidesFound({ scan, slides, onRemove }: { scan: SlideScan | null; slide
 /** Prepaid accounts: what this recording will cost against what is left. */
 function CreditsLine({ durationSec }: { durationSec: number | null }) {
   const { t, locale } = useI18n();
+  const amount = useAmount();
   const { user } = useAuth();
   const billing = useBilling(user?.billing === "prepaid");
   if (user?.billing !== "prepaid" || !billing.data) return null;
@@ -989,8 +990,8 @@ function CreditsLine({ durationSec }: { durationSec: number | null }) {
     <div className={`file-card-credits ${short ? "is-short" : ""}`}>
       <Coins />
       {need != null
-        ? t("upload.creditsLine", { need: pointsText(need, locale), have: pointsText(available, locale) })
-        : t("upload.creditsLineUnknown", { have: pointsText(available, locale) })}
+        ? t("upload.creditsLine", { need: amount(need), have: amount(available) })
+        : t("upload.creditsLineUnknown", { have: amount(available) })}
     </div>
   );
 }
@@ -1016,6 +1017,7 @@ function failureHeadline(f: UploadFailure, t: TFn): string {
 /** Under the file: why it cannot be uploaded as-is, and what the options are. */
 function FailureDetail({ failure, isRecording, helpContact }: { failure: UploadFailure; isRecording: boolean; helpContact: string | null }) {
   const { t, locale } = useI18n();
+  const amount = useAmount();
   let body: string;
   switch (failure.kind) {
     case "too-large":
@@ -1031,8 +1033,8 @@ function FailureDetail({ failure, isRecording, helpContact }: { failure: UploadF
       break;
     case "credits":
       body = t("upload.creditsHelp", {
-        need: pointsText(failure.needed, locale),
-        have: pointsText(failure.available, locale),
+        need: amount(failure.needed),
+        have: amount(failure.available),
       });
       break;
     default:

@@ -246,6 +246,7 @@ export function applyResult(fields: Record<string, string>, source: "notify" | "
         { id: order.id, itemName: order.item_name, points: order.points, amount: order.amount, method: updated.payment_type, expiresAt },
         balance / MILLI,
         `${base}/billing`,
+        billingSettings().rates.perMinute,
       ),
     );
   }

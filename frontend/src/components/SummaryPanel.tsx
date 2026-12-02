@@ -7,7 +7,8 @@ import { api } from "../api/client";
 import type { MeetingDetail, Summary, SummaryRequest } from "../api/types";
 import { useI18n, type TKey } from "../i18n";
 import { useAuth } from "../lib/auth";
-import { clock, pointsText, relative } from "../lib/format";
+import { clock, relative } from "../lib/format";
+import { useAmount } from "../lib/billing";
 import { usePlayer } from "../lib/player";
 import { copyRichText, exportToGoogleDocs, GoogleDocsError, loadGoogleSignIn, NEW_GOOGLE_DOC, summaryDocument, type GoogleDocsFailure } from "../lib/googleDocs";
 import { downloadText, linkTimestamps, safeFileName, summaryMarkdown, type SummaryExport } from "../lib/summaryExport";
@@ -274,6 +275,7 @@ function Writing({ summary, onCancel }: { summary: Summary; onCancel: () => void
 /** Prepaid accounts: what the summary will probably cost, against what is left. */
 function SummaryCost({ meetingId, prompt, slides }: { meetingId: string; prompt: string; slides: boolean }) {
   const { t, locale } = useI18n();
+  const amount = useAmount();
   const { user } = useAuth();
   const prepaid = user?.billing === "prepaid";
   const [debounced, setDebounced] = useState(prompt);
@@ -294,8 +296,8 @@ function SummaryCost({ meetingId, prompt, slides }: { meetingId: string; prompt:
     <p className={`composer-cost ${short ? "is-short" : "faint"}`}>
       <Coins />
       {short
-        ? t("summary.costShort", { cost: pointsText(data.credits, locale), have: pointsText(data.available ?? 0, locale) })
-        : t("summary.cost", { cost: pointsText(data.credits, locale), have: pointsText(data.available ?? 0, locale) })}
+        ? t("summary.costShort", { cost: amount(data.credits), have: amount(data.available ?? 0) })
+        : t("summary.cost", { cost: amount(data.credits), have: amount(data.available ?? 0) })}
       {short && (
         <a href="/billing" target="_blank" rel="noopener">
           {t("upload.buyMinutes")}
@@ -524,6 +526,7 @@ export function SummaryExportItems({
 export function SummaryPanel({ meeting, selection }: { meeting: MeetingDetail; selection: SummarySelection }) {
   const engine = useSummaryEngine();
   const { t, locale } = useI18n();
+  const amount = useAmount();
   const toast = useToast();
   const confirm = useConfirm();
   const qc = useQueryClient();
@@ -615,7 +618,7 @@ export function SummaryPanel({ meeting, selection }: { meeting: MeetingDetail; s
             {current.charged != null && current.charged > 0 && (
               <>
                 {current.usage?.input_tokens != null && " · "}
-                {t("summary.charged", { points: pointsText(current.charged, locale) })}
+                {t("summary.charged", { points: amount(current.charged) })}
               </>
             )}
           </span>

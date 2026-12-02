@@ -33,7 +33,8 @@ import { useToast } from "../components/Toast";
 import { Transcript } from "../components/Transcript";
 import { useI18n, type TKey } from "../i18n";
 import { PAGE_DATA_FRESH_MS } from "../lib/prefetch";
-import { bytes, dateLong, dateTime, duration, monthDay, pointsText } from "../lib/format";
+import { bytes, dateLong, dateTime, duration, monthDay } from "../lib/format";
+import { useAmount } from "../lib/billing";
 import { setPageContext } from "../lib/pageContext";
 import { PlayerProvider, usePlayer, usePlayerShortcuts } from "../lib/player";
 import { useAuth } from "../lib/auth";
@@ -255,6 +256,7 @@ function useColumnFits(ref: RefObject<HTMLElement | null>, shown: boolean) {
 
 function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
   const { t, tMaybe, locale } = useI18n();
+  const amount = useAmount();
   const navigate = useNavigate();
   const confirm = useConfirm();
   const toast = useToast();
@@ -353,7 +355,7 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
       toast.error(e);
     }
   };
-  const refineCost = refinement?.charged != null && refinement.charged > 0 ? pointsText(refinement.charged, locale) : null;
+  const refineCost = refinement?.charged != null && refinement.charged > 0 ? amount(refinement.charged) : null;
   const undoRefine = async () => {
     if (!(await confirm({ title: t("refine.undoTitle"), body: t("refine.undoBody", { n: corrected }), confirmLabel: t("refine.undo") }))) return;
     try {
@@ -415,12 +417,12 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
                   to="/billing"
                   className="faint meeting-points"
                   title={t("meeting.pointsBreakdown", {
-                    transcription: pointsText(meeting.points.transcription, locale),
-                    summaries: pointsText(meeting.points.summaries, locale),
-                    refinements: pointsText(meeting.points.refinements, locale),
+                    transcription: amount(meeting.points.transcription),
+                    summaries: amount(meeting.points.summaries),
+                    refinements: amount(meeting.points.refinements),
                   })}
                 >
-                  <Coins /> {t("meeting.pointsUsed", { points: pointsText(meeting.points.total, locale) })}
+                  <Coins /> {t("meeting.pointsUsed", { points: amount(meeting.points.total) })}
                 </Link>
               )}
               <MeetingStatus m={meeting} />

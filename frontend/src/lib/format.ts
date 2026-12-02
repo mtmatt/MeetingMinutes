@@ -47,6 +47,37 @@ export function pointsText(milli: number, locale: Locale): string {
   return locale === "zh-TW" ? `${n} 額度` : `${n} units`;
 }
 
+/**
+ * An amount of a plan (thousandths) as the recording it transcribes at `perMinute`: "6 小時 52 分",
+ * "21 分鐘", "4.1 分鐘", "36 秒" ("6 h 52 min"...). Every amount people see is in this one unit, so a
+ * balance goes down by exactly what each job shows it used; a summary is the transcription time
+ * it uses as much as. `signed` puts + or − in front (the plan history). Rounded down to the minute
+ * (to a tenth below ten minutes), so a balance is never overstated. Units when transcription is free.
+ */
+export function amountText(milli: number, perMinute: number, locale: Locale, signed = false): string {
+  if (perMinute <= 0) return signed && milli > 0 ? "+" + pointsText(milli, locale) : pointsText(milli, locale);
+  const en = locale !== "zh-TW";
+  const sign = milli < 0 ? "−" : signed && milli > 0 ? "+" : "";
+  const minutes = Math.abs(milli) / 1000 / perMinute;
+  let text: string;
+  if (minutes === 0) {
+    text = en ? "0 min" : "0 分鐘";
+  } else if (minutes < 1) {
+    const s = Math.round(minutes * 60);
+    text = en ? `${s} sec` : `${s} 秒`;
+  } else if (minutes < 60) {
+    const m = minutes < 10 ? Math.floor(minutes * 10 + 1e-6) / 10 : Math.floor(minutes + 1e-6);
+    text = en ? `${m} min` : `${m} 分鐘`;
+  } else {
+    const total = Math.floor(minutes + 1e-6);
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    const hs = h.toLocaleString(en ? "en" : "zh-TW");
+    text = en ? (m ? `${hs} h ${m} min` : `${hs} h`) : m ? `${hs} 小時 ${m} 分` : `${hs} 小時`;
+  }
+  return sign + text;
+}
+
 /** What `milli` points transcribe at `perMinute`: "2.5 小時" / "40 minutes"; null when transcription is free. */
 export function recordingFor(milli: number, perMinute: number, locale: Locale): string | null {
   if (perMinute <= 0) return null;
