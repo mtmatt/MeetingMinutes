@@ -222,6 +222,8 @@ export const api = {
       signal,
     }),
   deleteSlide: (id: string, sid: string) => del<{ ok: true }>(`/meetings/${id}/slides/${encodeURIComponent(sid)}`),
+  /** Several pictures at once (the repeats of the slide before them). */
+  deleteSlides: (id: string, ids: string[]) => post<{ deleted: number }>(`/meetings/${id}/slides/delete`, { ids }),
   refineMeeting: (id: string) => post<{ meeting: MeetingDetail }>(`/meetings/${id}/refine`, {}),
   undoRefineMeeting: (id: string) => post<{ restored: number; meeting: MeetingDetail }>(`/meetings/${id}/refine/undo`, {}),
   /** Keep AI corrections ("accept") or change sentences back ("revert"): some, or all of them. */

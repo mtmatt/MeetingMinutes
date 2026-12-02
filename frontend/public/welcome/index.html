@@ -140,17 +140,11 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
 @media (max-width: 1023px) { .faq-frame { height: 220px; } }
 @media (max-width: 639px) { .faq-frame { height: 300px; } #export .shot { margin-top: -64px; } }
 
-/* the statement under liquid-type: its line sits on the page's left line under the type */
-.statement .statement__kicker { margin: 0 0 var(--s-4); font-size: 20px; font-weight: 500; line-height: 1.4; color: var(--muted); }
-.statement .mo-lt__type { margin-top: 0; font-size: clamp(44px, 6.2vw, 96px); }
-@media (max-width: 639px) { .statement .statement__kicker { font-size: 18px; } .statement .mo-lt__type { font-size: clamp(40px, 11vw, 64px); } }
-.statement .statement__line { margin-top: var(--s-6); font-size: var(--t-lead); line-height: 1.5; max-width: 34ch; }
 </style>
 <script src="js/head.js"></script>
 <script src="assets/backgrounds/backgrounds.js"></script>
 <link rel="modulepreload" href="assets/moments/moments.js">
 <link rel="modulepreload" href="assets/moments/lib.js">
-<link rel="modulepreload" href="assets/moments/liquid-type/moment.js">
 <link rel="modulepreload" href="assets/moments/pinned-chapters/moment.js">
 </head>
 <body>
@@ -161,8 +155,7 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
            mint-pink-accounts green clashed with the vermilion seal), type funnel (Funnel Display, Funnel Sans, DM Mono),
            grounds bg-mist (meeting), bg-band (steps), effect grain-gradient (the hero frame, held still),
            card ground painterly-landscape (the feature cards)
-     moments: pinned-chapters in #steps (the three steps open one at a time while the window beside them changes),
-              liquid-type in #billing (the pricing rule set large; the letters ripple under the pointer) -->
+     moments: pinned-chapters in #steps (the three steps open one at a time while the window beside them changes) -->
 <header class="nav">
   <div class="wrap nav__bar">
     <a class="skip-link" href="#top">跳到主要內容</a>
@@ -185,18 +178,17 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
               <a href="#search">搜尋<span>每一場會議都找得到</span></a>
               <a href="#export">匯出<span>下載或貼到 Google 文件</span></a>
             </div>
-            <a class="menu-card span-3 start-10" href="#billing">
-              <div class="panel"><div class="stage stage--fade-br"><div class="at-corner" style="--ax:20px;--ay:20px;width:360px"><div class="excard" data-example role="group" aria-label="一場一小時的會議使用多少方案額度，依網站目前的方案與費率試算">
+            <a class="menu-card span-3 start-10" href="#pricing">
+              <div class="panel"><div class="stage stage--fade-br"><div class="at-corner" style="--ax:20px;--ay:20px;width:360px"><div class="excard" data-example role="group" aria-label="一場一小時的會議轉錄並寫一份摘要的費用，依網站目前的方案試算">
             <div class="excard__head"><span>一場一小時的會議</span><span class="excard__tag">試算</span></div>
             <ol class="excard__rows">
-              <li><span class="excard__what"><b><span data-ex-pack-name>30 天方案</span>的額度</b><small><span data-ex-pack-price>NT$100</span></small></span><span class="excard__num">+<span data-ex-pack2>500</span></span></li>
-              <li><span class="excard__what"><b>轉錄</b><small>錄音 60 分鐘</small></span><span class="excard__num">−<span data-ex-asr>60</span></span></li>
-              <li><span class="excard__what"><b>會議紀錄摘要</b><small>讀取約 30,000、輸出約 8,000 token</small></span><span class="excard__num">−<span data-ex-sum>21</span></span></li>
+              <li><span class="excard__what"><b>轉錄</b><small>錄音 60 分鐘，逐字稿附時間與發言者</small></span><span class="excard__num" data-ex-asr-ntd>NT$12</span></li>
+              <li><span class="excard__what"><b>會議紀錄摘要</b><small>一份，輸出約 8,000 tokens</small></span><span class="excard__num" data-ex-sum-ntd>NT$4</span></li>
             </ol>
-            <div class="excard__foot"><span>方案剩餘額度</span><span class="excard__num" data-ex-left>419</span></div>
-            <p class="excard__note">依目前的方案與費率試算：一小時的會議約用 <span data-ex-total>81</span> 額度，約 <span data-ex-ntd>NT$16</span></p>
+            <div class="excard__foot"><span>合計</span><span class="excard__num" data-ex-ntd>NT$16</span></div>
+            <p class="excard__note">以 <span data-ex-pack-name>30 天方案</span>（<span data-ex-pack-price>NT$100</span>，約 <span data-ex-pack-hours>6.2</span> 小時）依目前的價格試算</p>
           </div></div></div></div>
-              <span class="t-card">只收完成的工作</span>
+              <span class="t-card">服務方案</span>
               <span class="t-small muted">依目前的方案試算一小時會議</span>
             </a>
           </div>
@@ -337,15 +329,6 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
     </div>
   </section>
 
-  <!-- liquid-type (references/moments.md): the statement's own section; its letters ripple under the pointer -->
-  <section class="section statement" id="billing" data-moment="liquid-type" aria-labelledby="billing-h">
-    <div class="wrap">
-      <p class="statement__kicker">計價方式</p>
-      <h2 class="mo-lt__type" id="billing-h">只收<wbr>完成的工作</h2>
-      <p class="statement__line">方案額度只用在完成的轉錄和摘要上。轉錄依錄音長度按秒計算，摘要依讀寫的文字量（token）計算；失敗的工作不計。</p>
-    </div>
-  </section>
-
   <section class="section ground-surface" id="pricing" aria-labelledby="pricing-h">
     <div class="wrap">
       <div class="section-head">
@@ -355,27 +338,27 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
         <div class="span-6">
           <p data-sale-soon hidden>即將開放購買</p>
           <ul class="rows prices" data-prices>
-            <li data-pkg="p500"><span class="rows__name">30 天方案</span><span class="rows__value">NT$100</span><p>30 天內可用 500 額度，約 6.2 小時的會議（含摘要）</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
-            <li data-pkg="p2000"><span class="rows__name">90 天方案</span><span class="rows__value">NT$300</span><p>90 天內可用 2,000 額度，約 24.7 小時的會議（含摘要）</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
-            <li data-pkg="p5000"><span class="rows__name">180 天方案</span><span class="rows__value">NT$600</span><p>180 天內可用 5,000 額度，約 61.7 小時的會議（含摘要）</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
+            <li data-pkg="p500"><span class="rows__name">30 天方案</span><span class="rows__value">NT$100</span><p>30 天內約 6.2 小時的會議：轉錄，並每小時寫一份約 8,000 tokens 的摘要。只轉錄約 8.3 小時。</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
+            <li data-pkg="p2000"><span class="rows__name">90 天方案</span><span class="rows__value">NT$300</span><p>90 天內約 24.7 小時的會議：轉錄，並每小時寫一份約 8,000 tokens 的摘要。只轉錄約 33.3 小時。</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
+            <li data-pkg="p5000"><span class="rows__name">180 天方案</span><span class="rows__value">NT$600</span><p>180 天內約 61.7 小時的會議：轉錄，並每小時寫一份約 8,000 tokens 的摘要。只轉錄約 83.3 小時。</p><a class="btn btn--secondary" href="/login" data-buy>選擇此方案</a></li>
           </ul>
           <p data-prices-none hidden>目前沒有公開販售的方案，請聯絡我們。</p>
           <div class="price-notes">
-            <p>轉錄每分鐘錄音使用 <span data-rate="perMinute">1</span> 額度；摘要每讀取 1,000 個 token 使用 <span data-rate="perKInput">0.3</span>、每輸出 1,000 個 token 使用 <span data-rate="perKOutput">1.5</span> 額度。方案自付款日起算，期間結束時未使用的額度不保留，也不能轉讓或兌換現金。</p>
-            <p>付款在綠界科技（ECPay）的頁面完成，可用<span data-methods>信用卡、ATM 轉帳或超商代碼</span>。所有價格以新台幣（NT$）計價，已含稅。</p>
+            <p>轉錄和摘要共用同一個方案：轉錄依錄音長度按秒計算，摘要依模型讀寫的 token 數計算，一份輸出約 8,000 tokens 的摘要，用量約等於 <span data-sum-minutes>21</span> 分鐘的轉錄。token 是模型計算文字的單位，中文一個字常占一到數個 token，所以摘要的實際字數會比 8,000 少。錄音較長、摘要較少時，可用的時數會比上面多；同一段錄音寫好幾份摘要則會少一些。失敗的工作不計。</p>
+            <p>方案自付款日起算，期間結束時沒用完的部分不保留，也不能轉讓或兌換現金。</p>
+            <p>付款在綠界科技（ECPay）的頁面完成，可用<span data-methods>信用卡</span>。所有價格以新台幣（NT$）計價，已含稅。</p>
             <a class="link" href="/pricing">查看完整方案與說明</a>
           </div>
         </div>
         <div class="frame frame--split span-6 start-7">
-          <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:520px;--ax:max(24px, 50% - 260px);--ay:40px;--ay-sm:20px"><div class="excard" data-example role="group" aria-label="一場一小時的會議使用多少方案額度，依網站目前的方案與費率試算">
+          <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:520px;--ax:max(24px, 50% - 260px);--ay:40px;--ay-sm:20px"><div class="excard" data-example role="group" aria-label="一場一小時的會議轉錄並寫一份摘要的費用，依網站目前的方案試算">
             <div class="excard__head"><span>一場一小時的會議</span><span class="excard__tag">試算</span></div>
             <ol class="excard__rows">
-              <li><span class="excard__what"><b><span data-ex-pack-name>30 天方案</span>的額度</b><small><span data-ex-pack-price>NT$100</span></small></span><span class="excard__num">+<span data-ex-pack2>500</span></span></li>
-              <li><span class="excard__what"><b>轉錄</b><small>錄音 60 分鐘</small></span><span class="excard__num">−<span data-ex-asr>60</span></span></li>
-              <li><span class="excard__what"><b>會議紀錄摘要</b><small>讀取約 30,000、輸出約 8,000 token</small></span><span class="excard__num">−<span data-ex-sum>21</span></span></li>
+              <li><span class="excard__what"><b>轉錄</b><small>錄音 60 分鐘，逐字稿附時間與發言者</small></span><span class="excard__num" data-ex-asr-ntd>NT$12</span></li>
+              <li><span class="excard__what"><b>會議紀錄摘要</b><small>一份，輸出約 8,000 tokens</small></span><span class="excard__num" data-ex-sum-ntd>NT$4</span></li>
             </ol>
-            <div class="excard__foot"><span>方案剩餘額度</span><span class="excard__num" data-ex-left>419</span></div>
-            <p class="excard__note">依目前的方案與費率試算：一小時的會議約用 <span data-ex-total>81</span> 額度，約 <span data-ex-ntd>NT$16</span></p>
+            <div class="excard__foot"><span>合計</span><span class="excard__num" data-ex-ntd>NT$16</span></div>
+            <p class="excard__note">以 <span data-ex-pack-name>30 天方案</span>（<span data-ex-pack-price>NT$100</span>，約 <span data-ex-pack-hours>6.2</span> 小時）依目前的價格試算</p>
           </div></div></div></div></div></div>
         </div>
       </div>
@@ -391,8 +374,8 @@ section[data-moment="pinned-chapters"] .mo-pc__visual > img.shot--fit { width: a
       </div>
         <div class="faq">
           <div class="faq__item"><h3>支援哪些語言？</h3><p>中文（華語）、英文，和中英夾雜的對話；逐字稿每句都附上時間。</p></div>
-            <div class="faq__item" data-hour-wrap><h3>一小時的會議大約用掉多少額度？</h3><p>轉錄一小時錄音約用 <span data-hour-points>60</span> 額度，加上一份摘要約 <span data-hour-total>81</span> 額度<span data-hour-price-wrap>；以<span data-hour-pack>180 天方案</span>計算，約 <span data-hour-price>NT$10</span></span>。</p></div>
-          <div class="faq__item"><h3>方案到期後會怎樣？</h3><p>方案從付款日起算，到最後一天結束。期間內沒用完的額度不保留，也不會自動續約；需要時再購買新的方案即可。同時有好幾個方案時，會先用最早到期的那一個。</p></div>
+            <div class="faq__item" data-hour-wrap><h3>一小時的會議大約多少錢？</h3><p>以<span data-hour-pack>180 天方案</span>計算，轉錄一小時錄音約 <span data-hour-asr-price>NT$7</span>，加上一份約 8,000 tokens 的摘要約 <span data-hour-price>NT$10</span>。</p></div>
+          <div class="faq__item"><h3>方案到期後會怎樣？</h3><p>方案從付款日起算，到最後一天結束。期間內沒用完的時數不保留，也不會自動續約；需要時再購買新的方案即可。同時有好幾個方案時，會先用最早到期的那一個。</p></div>
           <div class="faq__item"><h3>可以上傳錄影檔嗎？</h3><p>可以。錄影檔用來轉錄，也可以選擇在你的瀏覽器裡比對畫面、換頁時留下投影片截圖；轉錄完成後只保留聲音和這些截圖，不保留影片。轉錄依錄音長度計算。</p></div>
           <div class="faq__item"><h3>退款怎麼處理？</h3><p>請見<a class="link" href="/terms" data-terms>購買條款與退款說明</a>。</p></div>
         </div>

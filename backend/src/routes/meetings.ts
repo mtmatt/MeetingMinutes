@@ -338,6 +338,26 @@ meetingRoutes.delete("/:id/slides/:sid", async (c) => {
   return c.json({ ok: true });
 });
 
+/**
+ * Several pictures at once: the repeats of the slide before them that the
+ * browser found (a meeting window recorded with its cameras could keep the
+ * same slide many times over). Pictures that are not this meeting's, or are
+ * already gone, are left out of the count.
+ */
+meetingRoutes.post("/:id/slides/delete", async (c) => {
+  const m = owned(c, c.req.param("id"));
+  const input = await body(c, z.object({ ids: z.array(z.string().min(1).max(64)).min(1).max(SLIDE_LIMITS.perMeeting) }));
+  let deleted = 0;
+  for (const sid of new Set(input.ids)) {
+    const s = getSlide(m.id, sid);
+    if (!s) continue;
+    await deleteSlide(s);
+    deleted++;
+  }
+  if (deleted) touchMeeting(m);
+  return c.json({ deleted });
+});
+
 // ---------------------------------------------------------------- detail
 
 meetingRoutes.get("/:id", (c) => c.json({ meeting: meetingDetail(owned(c, c.req.param("id"))) }));

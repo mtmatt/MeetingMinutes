@@ -66,7 +66,7 @@
   gap: 4px;
 }
 .billing-balance-value {
-  font-family: var(--font-display);
+  font-family: var(--font-title);
   font-size: var(--step-5);
   font-weight: 520;
   line-height: 1;
@@ -115,7 +115,7 @@
   color: var(--ink);
 }
 .billing-package-number {
-  font-family: var(--font-display);
+  font-family: var(--font-title);
   font-size: var(--step-4);
   font-weight: 540;
   line-height: 1.05;
@@ -150,9 +150,9 @@
 .billing-package-hours {
   color: var(--ink-2);
 }
-/* "約可處理 8.9 小時的會議" and "（含摘要）" each stay whole; a narrow card breaks between them. */
+/* What the hours include, and the hours without summaries: a line each. */
 .billing-package-hours span {
-  display: inline-block;
+  display: block;
 }
 .billing-package-hourly {
   font-weight: 600;
@@ -174,7 +174,7 @@
   color: var(--ink-2);
 }
 .billing-pitch-price {
-  font-family: var(--font-display);
+  font-family: var(--font-title);
   font-size: var(--step-1);
   font-weight: 540;
 }
