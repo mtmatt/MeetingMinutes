@@ -208,7 +208,7 @@ function Packages({ b, preview = false }: { b: BillingInfo; preview?: boolean })
       </div>
       {hourPoints > 0 && (
         <p className="billing-pay-note faint">
-          {t("billing.hourBasis", { input: TYPICAL_HOUR.input.toLocaleString("en"), output: TYPICAL_HOUR.output.toLocaleString("en"), points: pointsText(hourPoints * 1000, locale) })}
+          {t("billing.hourBasis", { input: TYPICAL_HOUR.input.toLocaleString("en"), output: TYPICAL_HOUR.output.toLocaleString("en") })}
         </p>
       )}
       <p className="billing-pay-note faint">{t("billing.payNote", { methods: b.methods.map((m) => t(METHOD_LABEL[m])).join(t("billing.listSep")) })}</p>

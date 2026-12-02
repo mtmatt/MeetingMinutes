@@ -1417,7 +1417,7 @@ export const en = {
     meetingsAbout: "about {time} of meetings",
     summariesIncluded: ", summaries included",
     perHour: "about {price} an hour of meeting",
-    hourBasis: "Hours and hourly prices assume one summary per hour of meeting (some {input} tokens read and {output} written, {points} in all); real meetings vary with what was said and how long the summary is.",
+    hourBasis: "Hours and hourly prices assume one summary per hour of meeting (some {input} tokens read and {output} written; a Chinese character is often one to several tokens); real meetings vary with what was said and how long the summary is.",
     pitchNoSubscription: "Fixed-period plans that do not renew",
     pitchBySecond: "recordings charged by the second",
     pitchEarliestFirst: "with several plans, the one ending first is used first",

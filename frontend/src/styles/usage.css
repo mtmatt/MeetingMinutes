@@ -56,7 +56,7 @@
   color: var(--ink-3);
 }
 .usage-tile-value {
-  font-family: var(--font-display);
+  font-family: var(--font-title);
   font-size: var(--step-3);
   font-weight: 540;
   line-height: 1.1;
