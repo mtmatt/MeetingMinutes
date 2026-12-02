@@ -154,16 +154,38 @@ export function resetMail(to: string, link: string, locale: MailLocale, username
   };
 }
 
+/**
+ * An amount of a plan as the recording it transcribes at `perMinute` (as the site shows it):
+ * "6 小時 52 分", "21 分鐘", "36 秒"; units when transcription is free.
+ */
+export function recordingTime(points: number, perMinute: number, locale: MailLocale): string {
+  const en = locale === "en";
+  if (perMinute <= 0) return `${Math.floor(points * 10 + 1e-6) / 10} ${en ? "units" : "單位"}`;
+  const minutes = Math.max(0, points) / perMinute;
+  if (minutes === 0) return en ? "0 min" : "0 分鐘";
+  if (minutes < 1) return en ? `${Math.round(minutes * 60)} sec` : `${Math.round(minutes * 60)} 秒`;
+  if (minutes < 60) {
+    const m = minutes < 10 ? Math.floor(minutes * 10 + 1e-6) / 10 : Math.floor(minutes + 1e-6);
+    return en ? `${m} min` : `${m} 分鐘`;
+  }
+  const total = Math.floor(minutes + 1e-6);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return en ? (m ? `${h} h ${m} min` : `${h} h`) : m ? `${h} 小時 ${m} 分` : `${h} 小時`;
+}
+
 export function receiptMail(
   to: string,
   locale: MailLocale,
   order: { id: string; itemName: string; points: number; amount: number; method: string | null; expiresAt: number | null },
   balancePoints: number,
   link: string,
+  perMinute: number,
 ): Mail {
-  // To a tenth, rounded down, as the site shows it.
   const nf = locale === "en" ? "en-US" : "zh-TW";
-  const balance = (Math.floor(balancePoints * 10 + 1e-6) / 10).toLocaleString(nf);
+  // In recording time, rounded down, as the site shows it.
+  const balance = recordingTime(balancePoints, perMinute, locale);
+  const plan = recordingTime(order.points, perMinute, locale);
   const method = paymentMethodName(order.method, locale);
   // The plan's last day, in Taiwan.
   const until = order.expiresAt != null ? new Date(order.expiresAt).toLocaleDateString(nf, { timeZone: "Asia/Taipei", year: "numeric", month: "long", day: "numeric" }) : null;
@@ -172,14 +194,14 @@ export function receiptMail(
       to,
       links: [link],
       subject: `${SITE}: payment received (${order.itemName})`,
-      text: `Thank you. Your payment was received and your plan has started.\n\nOrder: ${order.id}\nPlan: ${order.itemName}\nAmount: NT$${order.amount}${method ? `\nPaid by: ${method}` : ""}\nAllowance: ${order.points.toLocaleString(nf)}${until ? `\nUse it by: ${until} (what is left then lapses)` : ""}\nAllowance left in all your plans: ${balance}\n\nYour plans and usage: ${link}`,
+      text: `Thank you. Your payment was received and your plan has started.\n\nOrder: ${order.id}\nPlan: ${order.itemName}\nAmount: NT$${order.amount}${method ? `\nPaid by: ${method}` : ""}\nIncludes: ${plan} of recording transcribed (a summary uses some of it)${until ? `\nUse it by: ${until} (what is left then lapses)` : ""}\nLeft in all your plans: ${balance} of recording\n\nYour plans and usage: ${link}`,
     };
   }
   return {
     to,
     links: [link],
     subject: `${SITE}：付款完成（${order.itemName}）`,
-    text: `感謝購買，款項已收到，方案已經開始。\n\n訂單編號：${order.id}\n方案：${order.itemName}\n金額：新台幣 ${order.amount} 元${method ? `\n付款方式：${method}` : ""}\n方案額度：${order.points.toLocaleString(nf)}${until ? `\n使用期限：${until}（到期未使用的額度不保留）` : ""}\n所有方案剩餘額度：${balance}\n\n方案與使用紀錄：${link}`,
+    text: `感謝購買，款項已收到，方案已經開始。\n\n訂單編號：${order.id}\n方案：${order.itemName}\n金額：新台幣 ${order.amount} 元${method ? `\n付款方式：${method}` : ""}\n方案內容：可轉錄 ${plan} 的錄音（摘要也從中使用）${until ? `\n使用期限：${until}（到期沒用完的部分不保留）` : ""}\n所有方案剩餘：可轉錄 ${balance} 的錄音\n\n方案與使用紀錄：${link}`,
   };
 }
 

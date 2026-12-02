@@ -1,9 +1,22 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { api } from "../api/client";
+import { useI18n } from "../i18n";
+import { amountText } from "./format";
 
 /** The signed-in person's plans, what is on sale, purchases and usage. Read again on coming back to the tab. */
 export function useBilling(enabled = true) {
   return useQuery({ queryKey: ["billing"], queryFn: api.billing, enabled, staleTime: 30_000, refetchOnWindowFocus: true });
+}
+
+/**
+ * Amounts of a plan (thousandths) in words people use: the recording they transcribe at the
+ * site's rate ("6 小時 52 分"). `signed` puts + or − in front.
+ */
+export function useAmount() {
+  const { locale } = useI18n();
+  const perMinute = useBilling().data?.rates.perMinute ?? 0;
+  return useCallback((milli: number, signed = false) => amountText(milli, perMinute, locale, signed), [perMinute, locale]);
 }
 
 /** What shows what is on sale: the price list, the purchase page, the terms, and the site state. */

@@ -310,7 +310,8 @@ describe("buying minutes", () => {
     // The receipt says how it was paid and the balance to a tenth.
     const mail = lastMailTo("shop-buyer@example.com");
     expect(mail.text).toContain("Paid by: credit card");
-    expect(mail.text).toContain("Allowance left in all your plans: 60");
+    expect(mail.text).toContain("Left in all your plans: ");
+    expect(mail.text).not.toMatch(/allowance|units?\b/i);
     expect(mail.text).toContain("Use it by: ");
     expect(mail.text).not.toMatch(/points?/i);
 

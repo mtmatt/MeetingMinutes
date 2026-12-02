@@ -7,10 +7,10 @@ import type { BillingInfo, CreditPackage, LedgerEntry, Order, PlanGrant } from "
 import { useToast } from "../components/Toast";
 import { useI18n } from "../i18n";
 import { useAuth } from "../lib/auth";
-import { paymentKind, submitCheckout, useBilling } from "../lib/billing";
+import { paymentKind, submitCheckout, useBilling, useAmount } from "../lib/billing";
 import { METHOD_LABEL, PackageCard, Pitch, Rates } from "../components/Pricing";
 import { SellerLine } from "../components/Seller";
-import { TYPICAL_HOUR, clock, dateTime, meetingTimeFor, pointsNumber, pointsPerMeetingHour, pointsText, twd } from "../lib/format";
+import { TYPICAL_HOUR, clock, dateTime, meetingTimeFor, pointsPerMeetingHour, twd } from "../lib/format";
 
 const DAY = 86_400_000;
 
@@ -86,13 +86,14 @@ export function BillingPage() {
 
 function Balance({ b }: { b: BillingInfo }) {
   const { t, locale } = useI18n();
+  const amount = useAmount();
   const available = b.available ?? b.balance;
   const hours = meetingTimeFor(available, b.rates, locale);
   return (
     <section className="billing-balance" aria-label={t("billing.balance")}>
       <div className="billing-balance-main">
         <span className="smallcaps faint">{t("billing.available")}</span>
-        <span className={`billing-balance-value ${available <= 0 ? "is-empty" : ""}`}>{pointsText(available, locale)}</span>
+        <span className={`billing-balance-value ${available <= 0 ? "is-empty" : ""}`}>{amount(available)}</span>
         {hours && available > 0 && (
           <span className="faint billing-balance-hours">
             {t("billing.meetingsAbout", { time: hours })}
@@ -103,7 +104,7 @@ function Balance({ b }: { b: BillingInfo }) {
       <div className="billing-balance-side">
         {b.held > 0 && (
           <span>
-            <Clock /> {t("billing.held", { held: pointsText(b.held, locale), total: pointsText(b.balance, locale) })}
+            <Clock /> {t("billing.held", { held: amount(b.held), total: amount(b.balance) })}
           </span>
         )}
         <Rates rates={b.rates} />
@@ -117,6 +118,7 @@ function Balance({ b }: { b: BillingInfo }) {
 /** Each plan with something left, the one ending first first (and so used first). */
 function Plans({ plans }: { plans: PlanGrant[] }) {
   const { t, locale } = useI18n();
+  const amount = useAmount();
   const date = (ms: number) => new Date(ms).toLocaleDateString(locale === "zh-TW" ? "zh-TW" : "en", { timeZone: "Asia/Taipei", year: "numeric", month: "short", day: "numeric" });
   return (
     <div className="billing-plans">
@@ -127,7 +129,7 @@ function Plans({ plans }: { plans: PlanGrant[] }) {
           return (
             <li key={g.id}>
               <span className="billing-plan-name">{g.itemName ?? g.name ?? t("billing.planGranted")}</span>
-              <span className="billing-plan-left">{t("billing.planLeft", { left: pointsText(g.remaining, locale), total: pointsNumber(g.amount, locale) })}</span>
+              <span className="billing-plan-left">{t("billing.planLeft", { left: amount(g.remaining), total: amount(g.amount) })}</span>
               <span className={`billing-plan-end ${soon ? "is-soon" : ""}`}>
                 {g.expiresAt != null ? t("billing.planEnds", { date: date(g.expiresAt) }) : t("billing.planNoEnd")}
                 {soon && <span className="pill warn">{t("billing.planEndsSoon")}</span>}
@@ -352,6 +354,7 @@ function PaymentInstructions({ order, highlight = false }: { order: Order; highl
 
 function History({ ledger }: { ledger: LedgerEntry[] }) {
   const { t, locale } = useI18n();
+  const amount = useAmount();
   const n = (x: number) => x.toLocaleString(locale === "zh-TW" ? "zh-TW" : "en");
   /** What the work was: "Transcription · 1:31" / "Summary · 12,000 tokens read, 900 written". */
   const what = (e: LedgerEntry): string => {
@@ -398,11 +401,10 @@ function History({ ledger }: { ledger: LedgerEntry[] }) {
                     </span>
                   </span>
                 </td>
-                <td className={`num mono ${e.delta < 0 ? "" : "billing-plus"}`}>
-                  {e.delta > 0 ? "+" : ""}
-                  {pointsNumber(e.delta, locale, true)}
+                <td className={`num ${e.delta < 0 ? "" : "billing-plus"}`}>
+                  {amount(e.delta, true)}
                 </td>
-                <td className="num mono faint">{pointsNumber(e.balance, locale, true)}</td>
+                <td className="num faint">{amount(e.balance)}</td>
               </tr>
             ))}
           </tbody>

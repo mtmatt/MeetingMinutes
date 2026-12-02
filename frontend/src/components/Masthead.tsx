@@ -1,11 +1,11 @@
-import { AudioLines, BarChart3, ChevronDown, Megaphone, Coins, FileText, Languages, Library, LogOut, Mic, Monitor, Moon, Plus, Settings, Shield, Sun, Upload, BookA } from "lucide-react";
+import { AudioLines, BarChart3, ChevronDown, Megaphone, Clock, Coins, FileText, Languages, Library, LogOut, Mic, Monitor, Moon, Plus, Settings, Shield, Sun, Upload, BookA } from "lucide-react";
 import { NavLink, useNavigate } from "react-router";
 import { api } from "../api/client";
 import { useAnnouncements } from "../lib/announcements";
 import { useI18n } from "../i18n";
 import { useAuth } from "../lib/auth";
-import { initials, pointsText } from "../lib/format";
-import { useBilling } from "../lib/billing";
+import { initials } from "../lib/format";
+import { useBilling, useAmount } from "../lib/billing";
 import { useTheme, type ThemePref } from "../lib/theme";
 import { usePageContext } from "../lib/pageContext";
 import { Menu } from "./Menu";
@@ -13,6 +13,7 @@ import { Wordmark } from "./Seal";
 
 export function Masthead() {
   const { t, locale, setLocale } = useI18n();
+  const amount = useAmount();
   const { user, setUser } = useAuth();
   const [theme, setTheme] = useTheme();
   const navigate = useNavigate();
@@ -73,10 +74,10 @@ export function Masthead() {
               // Low: less than ten minutes of recording.
               className={`masthead-credits ${available < 10 * 1000 * (billing.data?.rates.perMinute || 1) ? "is-low" : ""}`}
               title={t("billing.mastheadTitle")}
-              aria-label={t("billing.mastheadLabel", { points: pointsText(available, locale) })}
+              aria-label={t("billing.mastheadLabel", { points: amount(available) })}
             >
-              <Coins />
-              <span>{pointsText(available, locale)}</span>
+              <Clock />
+              <span>{amount(available)}</span>
             </NavLink>
           )}
           <Menu
