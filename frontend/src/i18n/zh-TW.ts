@@ -549,8 +549,8 @@ export const zhTW: Dict = {
   },
   settings: {
     newUi: "新版介面",
-    newUiSwitch: "使用新版介面（預覽）",
-    newUiHint: "搶先試用重新設計的介面。只會套用到你的帳號，隨時可以關掉換回原本的樣子。",
+    newUiSwitch: "使用新版介面",
+    newUiHint: "新版介面現在是預設值。這個設定只套用到你的帳號，關掉就會換回舊版介面。",
     email: "Email",
     emailLede: "用來重設忘記的密碼，也會收到付款收據。",
     noEmail: "還沒有設定 Email。設定後，忘記密碼時就能自己重設。",

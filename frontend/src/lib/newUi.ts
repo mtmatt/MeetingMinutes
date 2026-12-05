@@ -1,15 +1,15 @@
 import { useEffect } from "react";
 
 /**
- * The new interface (a preview a person turns on in Settings). Its styles apply
- * under <html data-ui="next">. The choice lives with the account; it is also
- * kept in this browser so the page opens in the right interface before the
- * account has loaded, without a flash of the other one.
+ * The new interface: the default, which a person can turn off in Settings. Its
+ * styles apply under <html data-ui="next">. The choice lives with the account;
+ * it is also kept in this browser ("next" or "old") so the page opens in the
+ * right interface before the account has loaded, without a flash of the other.
  */
 const KEY = "mm.ui";
 
-/** The account's (or this browser's) choice. */
-let chosen = false;
+/** The account's (or this browser's) choice; the new interface until told otherwise. */
+let chosen = true;
 /** Pages that always show the new look (the public price list), however many are open. */
 let forced = 0;
 
@@ -24,7 +24,7 @@ function apply(on: boolean) {
 }
 
 try {
-  apply(localStorage.getItem(KEY) === "next");
+  apply(localStorage.getItem(KEY) !== "old");
 } catch {
   /* storage blocked: the account decides once loaded */
 }
@@ -33,8 +33,7 @@ try {
 export function setNewUi(on: boolean) {
   apply(on);
   try {
-    if (on) localStorage.setItem(KEY, "next");
-    else localStorage.removeItem(KEY);
+    localStorage.setItem(KEY, on ? "next" : "old");
   } catch {
     /* ignore */
   }

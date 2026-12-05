@@ -62,13 +62,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (user?.locale) setLocale(user.locale);
   }, [user?.locale, setLocale]);
 
-  // The new interface is a preview a person turns on in Settings: its styles apply under <html data-ui="next">.
-  // It is also kept in this browser, so the page opens in it before the account has loaded.
-  const accountLoading = q.isLoading;
+  // The new interface is the default; a person can turn it off in Settings. Its styles apply under
+  // <html data-ui="next">. The account's choice is also kept in this browser, so the page opens in it
+  // before the account has loaded. Signed out, this browser's last choice (or the default) stays.
   useEffect(() => {
-    if (accountLoading) return;
-    setNewUi(!!user?.newUi);
-  }, [accountLoading, user?.newUi]);
+    if (user) setNewUi(!!user.newUi);
+  }, [user]);
 
   // The theme follows the account: its saved choice applies here, and a choice made here is saved to it.
   const signedIn = !!user;
