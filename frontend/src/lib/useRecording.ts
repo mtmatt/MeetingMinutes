@@ -101,8 +101,9 @@ export function useRecording() {
   /**
    * `withMic: false` (meeting recordings) leaves the microphone out; it can be added later.
    * `captureSlides` (meeting recordings): also keep a picture of the shared tab at each new slide.
+   * `silentTab` (meeting recordings): mute the shared tab on this computer while it is recorded.
    */
-  const start = useCallback(async (src: RecordSource, micDeviceId?: string, withMic = true, captureSlides = false) => {
+  const start = useCallback(async (src: RecordSource, micDeviceId?: string, withMic = true, captureSlides = false, silentTab = false) => {
     setError(null);
     setReconnectError(null);
     setSaveFailed(false);
@@ -120,6 +121,7 @@ export function useRecording() {
         withMic,
         ownerId: ownerRef.current,
         slides: slidesOn,
+        silentTab: src === "meeting" && silentTab,
         onSlides: (list) => setSlides([...list]),
         onSaved: (m) => {
           setSavedMs(m.durationMs);

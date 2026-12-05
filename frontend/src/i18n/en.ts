@@ -714,6 +714,8 @@ export const en = {
     audioOnly: "Your browser will ask you to share a tab. Only its sound is kept; the picture is never recorded.",
     step2: "Turn on “Also share tab audio”, then press Share.",
     step3: "Wear headphones so the speakers are not picked up again by the microphone.",
+    silentTab: "Don't play this tab on this computer",
+    silentTabHint: "The shared tab's sound is still recorded, but this computer does not play it, so you will not hear it. Other tabs and apps play as usual. Leave this off if you need to listen to the meeting.",
     micLabel: "Microphone",
     micDefault: "System default microphone",
     micN: "Microphone {n}",

@@ -12,6 +12,10 @@
  * track is watched in the browser and a picture is kept each time it changes
  * a lot (a new slide); only those pictures are stored, never the video.
  *
+ * With "silent" on, the shared tab is muted on this computer while it is
+ * recorded (Chrome's suppressLocalAudioPlayback): its sound still reaches the
+ * recording, the speakers stay quiet, and every other tab keeps playing.
+ *
  * Either source can drop out mid-recording (sharing stopped, headset
  * unplugged). The mix keeps running, so the recording continues with whatever
  * is still connected, and a source can be reconnected into the same recording.
@@ -71,6 +75,12 @@ export function extensionFor(mimeType: string): string {
   return "weba";
 }
 
+/** Whether the browser can mute a shared tab locally while still capturing its sound. */
+export function silentTabSupported(): boolean {
+  const supported = navigator.mediaDevices?.getSupportedConstraints?.() as (MediaTrackSupportedConstraints & { suppressLocalAudioPlayback?: boolean }) | undefined;
+  return !!supported?.suppressLocalAudioPlayback;
+}
+
 export async function listMicrophones(): Promise<MediaDeviceInfo[]> {
   if (!navigator.mediaDevices?.enumerateDevices) return [];
   const devices = await navigator.mediaDevices.enumerateDevices();
@@ -86,7 +96,7 @@ function rms(analyser: AnalyserNode, buf: Float32Array<ArrayBuffer>): number {
   return Math.max(0, Math.min(1, (db + 60) / 60));
 }
 
-async function captureTab(slides = false): Promise<MediaStream> {
+async function captureTab(slides = false, silent = false): Promise<MediaStream> {
   let tab: MediaStream;
   try {
     tab = await navigator.mediaDevices.getDisplayMedia({
@@ -94,7 +104,7 @@ async function captureTab(slides = false): Promise<MediaStream> {
       video: slides
         ? { displaySurface: "browser", frameRate: { ideal: 1, max: 2 }, width: { ideal: 1920 }, height: { ideal: 1080 } }
         : { displaySurface: "browser", frameRate: 1, width: 320 },
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false } as MediaTrackConstraints,
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: silent } as MediaTrackConstraints,
       preferCurrentTab: false,
       selfBrowserSurface: "exclude",
       surfaceSwitching: "include",
@@ -155,11 +165,14 @@ interface StartOptions extends RecorderCallbacks {
   ownerId?: string;
   /** Meeting recordings only: also keep a picture of the shared tab each time it changes a lot (a new slide). */
   slides?: boolean;
+  /** Meeting recordings only: mute the shared tab on this computer while recording it. */
+  silentTab?: boolean;
 }
 
 export class MeetingRecorder {
   meta!: RecordingMeta;
   source!: RecordSource;
+  private silentTab = false;
   private ctx!: AudioContext;
   private dest!: MediaStreamAudioDestinationNode;
   private recorder!: MediaRecorder;
@@ -190,12 +203,13 @@ export class MeetingRecorder {
     if (opts.source === "meeting" && !support.meeting) throw new RecorderError("unsupported", "This browser cannot capture tab audio.");
     this.cb = opts;
     this.source = opts.source;
+    this.silentTab = opts.source === "meeting" && !!opts.silentTab;
 
     // Only a meeting tab can be recorded without a microphone.
     const withMic = opts.source === "mic" || opts.withMic !== false;
     if (opts.source === "meeting") opts.onAwaitPermission?.("meeting");
     const slides = opts.source === "meeting" && !!opts.slides;
-    const tab = opts.source === "meeting" ? await captureTab(slides) : null;
+    const tab = opts.source === "meeting" ? await captureTab(slides, this.silentTab) : null;
     let mic: MediaStream | null = null;
     if (withMic) {
       try {
@@ -331,7 +345,7 @@ export class MeetingRecorder {
 
   /** Pick a (new) meeting tab and add it to the running recording. */
   async reconnectMeeting(): Promise<void> {
-    const tab = await captureTab(!!this.meta.slides);
+    const tab = await captureTab(!!this.meta.slides, this.silentTab);
     this.attach("meeting", tab);
     this.source = "meeting";
     if (this.meta.slides) this.watchSlides(tab);

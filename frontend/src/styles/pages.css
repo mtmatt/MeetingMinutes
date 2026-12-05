@@ -2191,6 +2191,11 @@
   text-wrap: pretty;
 }
 
+/* Recording the tab without playing it on this computer. */
+.silent-tab-option {
+  margin-top: var(--space-4);
+}
+
 /* Bottom bar stages */
 .submit-bar-actions {
   display: flex;
