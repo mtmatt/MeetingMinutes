@@ -383,7 +383,7 @@ async function execute(summary: SummaryRow, ctrl: AbortController) {
       if (done.changes && summary.hold != null && summary.created_by) {
         const input = result.usage?.input_tokens ?? summaryInputTokens(meeting, summary.prompt, result.slidesSent > 0);
         const output = result.usage?.output_tokens ?? estimateTokens(result.text);
-        const cost = chargeSummary(summary.created_by, meeting, input, output);
+        const cost = chargeSummary(summary.created_by, meeting, input, output, summary.created_at);
         if (cost != null) db.query("UPDATE summaries SET charged = $c WHERE id = $id").run({ id: summary.id, c: cost });
       }
     })();
