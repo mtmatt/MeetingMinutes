@@ -405,7 +405,7 @@ async function execute(r: RefinementRow) {
         changed += apply.run({ id, m: m.id, text, was }).changes;
       }
       // Charged only when points were set aside for it (as for summaries): not for work queued while it was free.
-      const cost = r.created_by && r.hold != null ? chargeRefinement(r.created_by, m, usage.input, usage.output) : null;
+      const cost = r.created_by && r.hold != null ? chargeRefinement(r.created_by, m, usage.input, usage.output, r.created_at) : null;
       db.query(
         `UPDATE refinements SET status = 'done', error = NULL, model = $model, usage = $usage, topic = $topic, changed = $changed, charged = $charged, finished_at = $t
          WHERE id = $id AND status = 'running'`,

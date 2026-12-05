@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
-import { CreditsError, MILLI, chargeTranscription, jobCreditLimit, summaryHold, transcriptionCost } from "./credits";
+import { CreditsError, MILLI, chargeTranscription, jobCreditLimit, lapseEnded, summaryHold, transcriptionCost } from "./credits";
 import { open } from "node:fs/promises";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -485,6 +485,9 @@ export function claimJob(
     // can be wrong, or false). All of that is set aside while it runs, so that what it may spend
     // cannot also be spent on a summary or a correction meanwhile; the real cost is charged when it
     // is done, and the rest comes back.
+    // A plan that ended while the job waited first loses what was not set aside by then, so that
+    // raising the hold below cannot keep more of it.
+    if (job.hold != null) lapseEnded(m.owner_id, t);
     const maxSec = jobCreditLimit(m.owner_id, m.id, job.hold);
     const cover = maxSec != null && job.hold != null ? Math.max(job.hold, transcriptionCost(maxSec)) : job.hold;
     db.query("UPDATE jobs SET max_sec = $s, hold = $h WHERE id = $id").run({ id: job.id, s: maxSec, h: cover });
@@ -653,7 +656,7 @@ function chargeJob(job: JobRow, durationSec: number) {
   // The worker reports the length, and was told the most the points pay for: nothing beyond that is charged,
   // so the balance cannot go below zero (at most the second of slack the worker allows for rounding is free).
   const charged = job.max_sec != null ? Math.min(durationSec, job.max_sec) : durationSec;
-  const cost = chargeTranscription(m.owner_id, m, charged);
+  const cost = chargeTranscription(m.owner_id, m, charged, job.created_at);
   if (cost != null) db.query("UPDATE jobs SET charged = $c WHERE id = $id").run({ id: job.id, c: cost });
 }
 

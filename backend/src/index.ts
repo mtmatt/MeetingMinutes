@@ -128,10 +128,10 @@ every(60 * 60 * 1000, "auth", () => {
   const n = purgeUnverifiedAccounts();
   if (n) console.log(`[auth] removed ${n} sign-up(s) never confirmed`);
 });
-// Plans that have ended: what they have left lapses.
-every(60 * 60 * 1000, "billing", () => {
+// Plans that have ended: what they have left lapses (what work under way had set aside, once it is done).
+every(5 * 60 * 1000, "billing", () => {
   const n = expireGrants();
-  if (n) console.log(`[billing] ${n} plan(s) ended; what they had left lapsed`);
+  if (n) console.log(`[billing] what ${n} ended plan(s) had left lapsed`);
 });
 // Compactions become due as days pass; the admin page also starts them when saved.
 const sweepCompactions = () => {

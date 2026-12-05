@@ -15,6 +15,10 @@ import { billingSettings, type Rates } from "./billingSettings";
  * Every change is a row in credit_ledger with the balance after it. Each plan
  * bought is a grant (credit_grants) with its own end: work uses the grant that
  * ends first, and what a grant has left when it ends lapses (expireGrants).
+ * A plan pays only for work begun (queued) before it ended: what such work had
+ * set aside stays until it is done, and nothing begun later is set aside from
+ * it or charged to it (but for work that cost more than the other plans hold:
+ * see useGrants).
  *
  * Before work is queued its cost is estimated and set aside (jobs.hold,
  * summaries.hold), so several recordings or summaries at once cannot spend the
@@ -55,23 +59,31 @@ export function summaryCost(inputTokens: number, outputTokens: number, r: Rates 
   return Math.max(0, Math.ceil(inputTokens * r.perKInput + outputTokens * r.perKOutput - 1e-6));
 }
 
-/** Points set aside by this person's queued and running work (except `exceptMeeting`'s transcription). */
-export function heldCredits(userId: string, exceptMeeting?: string): number {
+/**
+ * Points set aside by this person's queued and running work (except `exceptMeeting`'s
+ * transcription). `begunBy`: only work begun (queued) by that time.
+ */
+export function heldCredits(userId: string, exceptMeeting?: string, begunBy = Number.MAX_SAFE_INTEGER): number {
   const jobs =
     db
-      .query<{ n: number | null }, { u: string; m: string }>(
+      .query<{ n: number | null }, { u: string; m: string; b: number }>(
         `SELECT SUM(j.hold) AS n FROM jobs j JOIN meetings m ON m.id = j.meeting_id
-         WHERE m.owner_id = $u AND j.kind = 'transcribe' AND j.status IN ('queued', 'running') AND j.hold IS NOT NULL AND m.id != $m`,
+         WHERE m.owner_id = $u AND j.kind = 'transcribe' AND j.status IN ('queued', 'running') AND j.hold IS NOT NULL AND m.id != $m
+           AND j.created_at <= $b`,
       )
-      .get({ u: userId, m: exceptMeeting ?? "" })?.n ?? 0;
+      .get({ u: userId, m: exceptMeeting ?? "", b: begunBy })?.n ?? 0;
   const summaries =
     db
-      .query<{ n: number | null }, { u: string }>("SELECT SUM(hold) AS n FROM summaries WHERE created_by = $u AND status IN ('queued', 'running') AND hold IS NOT NULL")
-      .get({ u: userId })?.n ?? 0;
+      .query<{ n: number | null }, { u: string; b: number }>(
+        "SELECT SUM(hold) AS n FROM summaries WHERE created_by = $u AND status IN ('queued', 'running') AND hold IS NOT NULL AND created_at <= $b",
+      )
+      .get({ u: userId, b: begunBy })?.n ?? 0;
   const refinements =
     db
-      .query<{ n: number | null }, { u: string }>("SELECT SUM(hold) AS n FROM refinements WHERE created_by = $u AND status IN ('queued', 'running') AND hold IS NOT NULL")
-      .get({ u: userId })?.n ?? 0;
+      .query<{ n: number | null }, { u: string; b: number }>(
+        "SELECT SUM(hold) AS n FROM refinements WHERE created_by = $u AND status IN ('queued', 'running') AND hold IS NOT NULL AND created_at <= $b",
+      )
+      .get({ u: userId, b: begunBy })?.n ?? 0;
   return jobs + summaries + refinements;
 }
 
@@ -79,9 +91,50 @@ export function balanceOf(userId: string): number {
   return db.query<{ credits: number }, { id: string }>("SELECT credits FROM users WHERE id = $id").get({ id: userId })?.credits ?? 0;
 }
 
-/** What a prepaid person can still spend: the balance less what queued work has set aside. */
+/**
+ * What a prepaid person can spend on new work: the balance less what queued work has set aside,
+ * and less what plans that have ended are about to lose (the sweep comes every few minutes; an
+ * ended plan is not there for new work in between). `exceptMeeting`: as if that meeting's
+ * transcription were not there (it is being replaced).
+ */
 export function availableCredits(userId: string, exceptMeeting?: string): number {
-  return Math.max(0, balanceOf(userId) - heldCredits(userId, exceptMeeting));
+  return Math.max(0, balanceOf(userId) - heldCredits(userId, exceptMeeting) - lapsing(userId, exceptMeeting));
+}
+
+interface EndedGrant {
+  id: number;
+  name: string | null;
+  package_id: string | null;
+  /** How much of what it has left lapses now. */
+  lapse: number;
+}
+
+/**
+ * A person's plans that have ended with something left, the one that ended first first, and how
+ * much of each lapses now: all of it, less what work begun before the plan ended has set aside
+ * (useGrants charges that work to it when it is done). Work begun after a plan ended keeps none
+ * of it: otherwise one piece of work after another would keep an ended plan in use for as long
+ * as there was always something under way.
+ */
+function endedGrants(userId: string, t: number, exceptMeeting?: string): EndedGrant[] {
+  const ended = db
+    .query<{ id: number; remaining: number; name: string | null; package_id: string | null; expires_at: number }, { u: string; t: number }>(
+      `SELECT id, remaining, name, package_id, expires_at FROM credit_grants
+        WHERE user_id = $u AND remaining > 0 AND expires_at IS NOT NULL AND expires_at <= $t ORDER BY expires_at, id`,
+    )
+    .all({ u: userId, t });
+  // What work has set aside is kept once: by the plan that ended first.
+  let kept = 0;
+  return ended.map((g) => {
+    const keep = Math.min(g.remaining, Math.max(0, heldCredits(userId, exceptMeeting, g.expires_at) - kept));
+    kept += keep;
+    return { id: g.id, name: g.name, package_id: g.package_id, lapse: g.remaining - keep };
+  });
+}
+
+/** How much of a person's balance is what ended plans are about to lose. */
+function lapsing(userId: string, exceptMeeting?: string): number {
+  return endedGrants(userId, now(), exceptMeeting).reduce((n, g) => n + g.lapse, 0);
 }
 
 export function insufficient(e: CreditsError, what: "transcription" | "summary" | "refine"): never {
@@ -202,6 +255,8 @@ export function addCredits(
     createdBy?: string | null;
     /** An addition: when it lapses (null: never), and the plan it is. */
     grant?: { expiresAt: number | null; packageId?: string | null; name?: string | null };
+    /** A charge: when the work was begun (queued). Plans that had ended by then pay only what the others cannot (see useGrants). */
+    begunAt?: number;
   },
 ): number {
   const d = Math.round(delta);
@@ -223,7 +278,7 @@ export function addCredits(
       t,
     });
   } else if (d < 0) {
-    useGrants(userId, -d);
+    useGrants(userId, -d, entry.begunAt);
   }
   const row = db
     .query<{ credits: number }, { id: string; d: number; t: number }>("UPDATE users SET credits = credits + $d, updated_at = $t WHERE id = $id RETURNING credits")
@@ -248,14 +303,19 @@ export function addCredits(
   return row.credits;
 }
 
-/** Take `amount` from a person's grants, the one that ends first first (those that never end last). */
-function useGrants(userId: string, amount: number) {
+/**
+ * Take `amount` from a person's grants, the one that ends first first (those that never end
+ * last). Work is paid by the plans that had not ended when it was begun (`begunAt`): a plan that
+ * had is turned to only for what the others cannot cover (work that cost more than was set aside).
+ */
+function useGrants(userId: string, amount: number, begunAt = 0) {
   let left = amount;
   const grants = db
-    .query<{ id: number; remaining: number }, { u: string }>(
-      "SELECT id, remaining FROM credit_grants WHERE user_id = $u AND remaining > 0 ORDER BY expires_at IS NULL, expires_at, id",
+    .query<{ id: number; remaining: number }, { u: string; b: number }>(
+      `SELECT id, remaining FROM credit_grants WHERE user_id = $u AND remaining > 0
+        ORDER BY (expires_at IS NOT NULL AND expires_at < $b), expires_at IS NULL, expires_at, id`,
     )
-    .all({ u: userId });
+    .all({ u: userId, b: begunAt });
   const take = db.query("UPDATE credit_grants SET remaining = remaining - $n WHERE id = $id");
   for (const g of grants) {
     if (left <= 0) break;
@@ -314,34 +374,37 @@ export function planEnd(t: number, days: number): number {
 }
 
 /**
- * Let what plans have left lapse once they end. A person with work under way
- * keeps theirs until it is done (its cost was set aside from them), and the
- * next sweep takes it. Returns how many grants lapsed.
+ * Let what a person's ended plans have left lapse (see endedGrants), each with an entry in the
+ * ledger. What work begun before a plan ended has set aside stays until that work is done; the
+ * next time takes the rest, with a second entry for the same plan. Call it in a transaction.
+ * Returns how many entries were written.
  */
+export function lapseEnded(userId: string, t = now()): number {
+  let n = 0;
+  for (const g of endedGrants(userId, t)) {
+    if (g.lapse <= 0) continue;
+    db.query("UPDATE credit_grants SET remaining = remaining - $d WHERE id = $id").run({ id: g.id, d: g.lapse });
+    const row = db
+      .query<{ credits: number }, { id: string; d: number; t: number }>("UPDATE users SET credits = credits - $d, updated_at = $t WHERE id = $id RETURNING credits")
+      .get({ id: userId, d: g.lapse, t });
+    if (!row) throw new Error("No such user.");
+    db.query(
+      `INSERT INTO credit_ledger (user_id, delta, balance, kind, note, created_at) VALUES ($u, $d, $b, 'expire', $note, $t)`,
+    ).run({ u: userId, d: -g.lapse, b: row.credits, note: g.name ?? g.package_id ?? null, t });
+    n++;
+  }
+  return n;
+}
+
+/** The sweep: lapseEnded for everyone with a plan that has ended. Returns how many ledger entries were written. */
 export function expireGrants(t = now()): number {
-  const due = db
-    .query<{ id: number; user_id: string; remaining: number; name: string | null; package_id: string | null }, { t: number }>(
-      "SELECT id, user_id, remaining, name, package_id FROM credit_grants WHERE remaining > 0 AND expires_at IS NOT NULL AND expires_at <= $t ORDER BY expires_at, id",
+  const people = db
+    .query<{ user_id: string }, { t: number }>(
+      "SELECT DISTINCT user_id FROM credit_grants WHERE remaining > 0 AND expires_at IS NOT NULL AND expires_at <= $t",
     )
     .all({ t });
   let n = 0;
-  const busy = new Map<string, boolean>();
-  for (const g of due) {
-    if (!busy.has(g.user_id)) busy.set(g.user_id, heldCredits(g.user_id) > 0);
-    if (busy.get(g.user_id)) continue;
-    db.transaction(() => {
-      const res = db.query("UPDATE credit_grants SET remaining = 0 WHERE id = $id AND remaining = $r").run({ id: g.id, r: g.remaining });
-      if (res.changes === 0) return;
-      const row = db
-        .query<{ credits: number }, { id: string; d: number; t: number }>("UPDATE users SET credits = credits - $d, updated_at = $t WHERE id = $id RETURNING credits")
-        .get({ id: g.user_id, d: g.remaining, t });
-      if (!row) return;
-      db.query(
-        `INSERT INTO credit_ledger (user_id, delta, balance, kind, note, created_at) VALUES ($u, $d, $b, 'expire', $note, $t)`,
-      ).run({ u: g.user_id, d: -g.remaining, b: row.credits, note: g.name ?? g.package_id ?? null, t });
-      n++;
-    })();
-  }
+  for (const { user_id } of people) n += db.transaction(() => lapseEnded(user_id, t))();
   return n;
 }
 
@@ -384,33 +447,36 @@ export function jobCreditLimit(ownerId: string, meetingId: string, hold: number 
   if (hold == null || !prepaid(ownerId)) return null;
   const r = rates();
   if (r.perMinute <= 0) return null;
-  return Math.floor((availableCredits(ownerId, meetingId) / (r.perMinute * MILLI)) * 60);
+  // Unlike new work, the job keeps its claim on a plan that ended after it was queued: what it
+  // set aside of that plan does not lapse (availableCredits, for a replacement, would not count it).
+  const spendable = Math.max(0, balanceOf(ownerId) - heldCredits(ownerId, meetingId) - lapsing(ownerId));
+  return Math.floor((spendable / (r.perMinute * MILLI)) * 60);
 }
 
-/** A finished transcription, charged by its real length (in the completing transaction). */
-export function chargeTranscription(ownerId: string, meeting: { id: string; title: string }, durationSec: number): number | null {
+/** A finished transcription, charged by its real length (in the completing transaction). `begunAt`: when it was queued. */
+export function chargeTranscription(ownerId: string, meeting: { id: string; title: string }, durationSec: number, begunAt: number): number | null {
   if (!prepaid(ownerId)) return null;
   const cost = transcriptionCost(durationSec);
   if (cost <= 0) return null;
-  addCredits(ownerId, -cost, { kind: "transcription", meetingId: meeting.id, title: meeting.title, quantity: { sec: Math.round(durationSec) } });
+  addCredits(ownerId, -cost, { kind: "transcription", meetingId: meeting.id, title: meeting.title, quantity: { sec: Math.round(durationSec) }, begunAt });
   return cost;
 }
 
 /** A finished summary, charged by the tokens the model reported (in the completing transaction). */
-export function chargeSummary(userId: string, meeting: { id: string; title: string }, inputTokens: number, outputTokens: number): number | null {
+export function chargeSummary(userId: string, meeting: { id: string; title: string }, inputTokens: number, outputTokens: number, begunAt: number): number | null {
   if (!prepaid(userId)) return null;
   const cost = summaryCost(inputTokens, outputTokens);
   if (cost <= 0) return null;
-  addCredits(userId, -cost, { kind: "summary", meetingId: meeting.id, title: meeting.title, quantity: { input: inputTokens, output: outputTokens } });
+  addCredits(userId, -cost, { kind: "summary", meetingId: meeting.id, title: meeting.title, quantity: { input: inputTokens, output: outputTokens }, begunAt });
   return cost;
 }
 
 /** A prepaid person pays for correcting a transcript at the summary rates (it is the same kind of work: tokens read and written). */
-export function chargeRefinement(userId: string, meeting: { id: string; title: string }, inputTokens: number, outputTokens: number): number | null {
+export function chargeRefinement(userId: string, meeting: { id: string; title: string }, inputTokens: number, outputTokens: number, begunAt: number): number | null {
   if (!prepaid(userId)) return null;
   const cost = summaryCost(inputTokens, outputTokens);
   if (cost <= 0) return null;
   // Kept with the summaries in the ledger (the same rates); "refine" in the quantity tells them apart.
-  addCredits(userId, -cost, { kind: "summary", meetingId: meeting.id, title: `${meeting.title} · 逐字稿修正`, quantity: { input: inputTokens, output: outputTokens, refine: 1 } });
+  addCredits(userId, -cost, { kind: "summary", meetingId: meeting.id, title: `${meeting.title} · 逐字稿修正`, quantity: { input: inputTokens, output: outputTokens, refine: 1 }, begunAt });
   return cost;
 }
