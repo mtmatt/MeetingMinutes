@@ -207,16 +207,22 @@ export class MeetingRecorder {
 
     // Only a meeting tab can be recorded without a microphone.
     const withMic = opts.source === "mic" || opts.withMic !== false;
-    if (opts.source === "meeting") opts.onAwaitPermission?.("meeting");
     const slides = opts.source === "meeting" && !!opts.slides;
-    const tab = opts.source === "meeting" ? await captureTab(slides, this.silentTab) : null;
+    // The microphone first: sharing a tab switches Chrome to that tab, and a
+    // missing or blocked microphone must be reported while this page is still
+    // the one in front.
     let mic: MediaStream | null = null;
     if (withMic) {
+      opts.onAwaitPermission?.("mic");
+      mic = await captureMic(opts.micDeviceId);
+    }
+    let tab: MediaStream | null = null;
+    if (opts.source === "meeting") {
       try {
-        opts.onAwaitPermission?.("mic");
-        mic = await captureMic(opts.micDeviceId);
+        opts.onAwaitPermission?.("meeting");
+        tab = await captureTab(slides, this.silentTab);
       } catch (e) {
-        tab?.getTracks().forEach((t) => t.stop());
+        mic?.getTracks().forEach((t) => t.stop());
         throw e;
       }
     }

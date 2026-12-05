@@ -6,6 +6,22 @@ import { useAuth } from "./auth";
 import { deleteRecording, type RecordingMeta } from "./recordingStore";
 import type { CapturedSlide } from "./slides";
 
+/**
+ * Ask once for notifications, so a source dropping out can be reported while
+ * this page is out of sight. Called from the click that starts a recording,
+ * and waited for, so the microphone prompt comes after it rather than queued
+ * behind it while the page says to allow the microphone.
+ */
+async function askToNotify() {
+  if (typeof Notification === "undefined" || Notification.permission !== "default") return;
+  try {
+    // Older Safari returns nothing and takes a callback instead.
+    await Promise.resolve(Notification.requestPermission());
+  } catch {
+    /* not allowed here: the tab title still shows a dropout */
+  }
+}
+
 export type RecordingPhase = "idle" | "starting" | "recording" | "paused" | "finishing";
 
 /** Which inputs the recording is actually getting, compared with what it was started with. */
@@ -114,6 +130,7 @@ export function useRecording() {
     const slidesOn = src === "meeting" && captureSlides;
     setSlides(slidesOn ? [] : null);
     setPhase("starting");
+    await askToNotify();
     try {
       rec.current = await MeetingRecorder.start({
         source: src,
