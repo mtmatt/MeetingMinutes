@@ -749,6 +749,7 @@ export const zhTW: Dict = {
     errMicDenied: "無法使用麥克風。請在網址列左側的網站權限中允許麥克風，再重試一次。",
     errMicMissing: "找不到麥克風，請確認裝置已連接。",
     errShareCancelled: "已取消分享分頁，尚未開始錄音。",
+    errShareNeedsClick: "瀏覽器只會在按下按鈕後的幾秒內開啟分享視窗，剛才已經超過時間。請再按一次。",
     errNoTabAudio: "分享的畫面沒有聲音。請重新開始，選擇會議分頁，並勾選「同時分享分頁音訊」。",
     errFailed: "錄音無法完成，請再試一次。",
     errEmpty: "這段錄音沒有任何內容，請再錄一次。",
