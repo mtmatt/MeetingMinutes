@@ -8,17 +8,19 @@ import type { CapturedSlide } from "./slides";
 
 /**
  * Ask once for notifications, so a source dropping out can be reported while
- * this page is out of sight. Called from the click that starts a recording,
- * and waited for, so the microphone prompt comes after it rather than queued
- * behind it while the page says to allow the microphone.
+ * this page is out of sight. Called from the click that starts a recording.
+ *
+ * Never waited for: a prompt that is left unanswered (or that the browser
+ * shows only as an icon) stays pending for good, and recording must not hang
+ * on something optional.
  */
-async function askToNotify() {
+function askToNotify() {
   if (typeof Notification === "undefined" || Notification.permission !== "default") return;
   try {
     // Older Safari returns nothing and takes a callback instead.
-    await Promise.resolve(Notification.requestPermission());
+    void Promise.resolve(Notification.requestPermission()).catch(() => undefined);
   } catch {
-    /* not allowed here: the tab title still shows a dropout */
+    /* not allowed here: the tab title and the chime still tell of a dropout */
   }
 }
 
@@ -56,6 +58,7 @@ export const RECORDER_ERRORS: Record<RecorderError["code"], TKey> = {
   "mic-denied": "recorder.errMicDenied",
   "mic-missing": "recorder.errMicMissing",
   "share-cancelled": "recorder.errShareCancelled",
+  "share-needs-click": "recorder.errShareNeedsClick",
   "no-tab-audio": "recorder.errNoTabAudio",
   failed: "recorder.errFailed",
 };
@@ -130,7 +133,7 @@ export function useRecording() {
     const slidesOn = src === "meeting" && captureSlides;
     setSlides(slidesOn ? [] : null);
     setPhase("starting");
-    await askToNotify();
+    askToNotify();
     try {
       rec.current = await MeetingRecorder.start({
         source: src,

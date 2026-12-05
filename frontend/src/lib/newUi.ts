@@ -24,10 +24,11 @@ function apply(on: boolean) {
 }
 
 try {
-  apply(localStorage.getItem(KEY) !== "old");
+  chosen = localStorage.getItem(KEY) !== "old";
 } catch {
-  /* storage blocked: the account decides once loaded */
+  /* storage blocked: the default, until the account has loaded */
 }
+render();
 
 /** Applies the account's choice and remembers it in this browser. */
 export function setNewUi(on: boolean) {

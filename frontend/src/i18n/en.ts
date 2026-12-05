@@ -747,6 +747,7 @@ export const en = {
     errMicDenied: "The microphone is blocked. Allow it in the site permissions next to the address bar, then try again.",
     errMicMissing: "No microphone found. Check that one is connected.",
     errShareCancelled: "Tab sharing was cancelled; nothing is being recorded.",
+    errShareNeedsClick: "The browser only opens the share dialog right after a click, and too much time had passed. Press the button again.",
     errNoTabAudio: "The shared tab has no audio. Start again, pick the meeting tab and turn on “Also share tab audio”.",
     errFailed: "The recording could not be completed. Please try again.",
     errEmpty: "The recording is empty. Please record again.",

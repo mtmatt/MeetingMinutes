@@ -102,7 +102,7 @@ export function publicUser(u: UserRow) {
     disabled: !!u.disabled,
     locale: u.locale,
     theme: u.theme,
-    /** The person uses the new interface (a preview they turned on in Settings). */
+    /** The person uses the new interface (the default; they can turn it off in Settings). */
     newUi: !!u.new_ui,
     /** How long they keep recordings after transcription (7 or 30 days); null: as long as the site does. */
     mediaRetentionDays: u.media_retention_days ?? null,

@@ -20,7 +20,7 @@
  * unplugged). The mix keeps running, so the recording continues with whatever
  * is still connected, and a source can be reconnected into the same recording.
  */
-import { appendChunk, deleteStoredSlide, saveMeta, saveSlide, type RecordingMeta } from "./recordingStore";
+import { appendChunk, deleteRecording, deleteStoredSlide, saveMeta, saveSlide, type RecordingMeta } from "./recordingStore";
 import { ScreenWatcher, SlideCollector, type CapturedSlide } from "./slides";
 
 export type RecordSource = "mic" | "meeting";
@@ -35,7 +35,7 @@ export interface SourceState {
 
 export class RecorderError extends Error {
   constructor(
-    readonly code: "insecure" | "unsupported" | "mic-denied" | "mic-missing" | "share-cancelled" | "no-tab-audio" | "failed",
+    readonly code: "insecure" | "unsupported" | "mic-denied" | "mic-missing" | "share-cancelled" | "share-needs-click" | "no-tab-audio" | "failed",
     message: string,
   ) {
     super(message);
@@ -112,7 +112,11 @@ async function captureTab(slides = false, silent = false): Promise<MediaStream> 
       monitorTypeSurfaces: "exclude",
     } as DisplayMediaStreamOptions);
   } catch (e) {
-    throw new RecorderError("share-cancelled", String(e));
+    // A browser may only open the share dialog shortly after a click, and the
+    // prompts before it (microphone, notifications) can take longer than that.
+    // Nothing was cancelled: another click, with those answered, opens it.
+    const expired = (e as DOMException)?.name === "InvalidStateError";
+    throw new RecorderError(expired ? "share-needs-click" : "share-cancelled", String(e));
   }
   if (tab.getAudioTracks().length === 0) {
     tab.getTracks().forEach((t) => t.stop());
@@ -227,6 +231,16 @@ export class MeetingRecorder {
       }
     }
 
+    try {
+      await this.begin(opts, mic, tab, slides);
+    } catch (e) {
+      this.abandon(mic, tab);
+      throw e;
+    }
+  }
+
+  /** Mix the captured streams and start recording them. */
+  private async begin(opts: StartOptions, mic: MediaStream | null, tab: MediaStream | null, slides: boolean) {
     this.ctx = new AudioContext();
     this.dest = this.ctx.createMediaStreamDestination();
     // A silent constant source keeps the mix producing audio even if every input drops out.
@@ -271,6 +285,22 @@ export class MeetingRecorder {
     this.recorder.start(5000);
     this.segmentStart = performance.now();
     if (slides && tab) this.watchSlides(tab);
+  }
+
+  /**
+   * Starting failed after the streams were captured. Nothing else would stop
+   * them: the tab would stay shared (and muted here, with "silent" on) and the
+   * microphone open, with no recording on the page to end.
+   */
+  private abandon(mic: MediaStream | null, tab: MediaStream | null) {
+    for (const stream of [mic, tab]) stream?.getTracks().forEach((t) => t.stop());
+    if (this.recorder) {
+      this.recorder.ondataavailable = null;
+      if (this.recorder.state !== "inactive") this.recorder.stop();
+    }
+    this.release();
+    // Not left behind as a recording to restore.
+    if (this.meta) void deleteRecording(this.meta.id).catch(() => undefined);
   }
 
   /** Keep a picture of the shared tab each time it shows a new slide, timed on the recording's clock. */
