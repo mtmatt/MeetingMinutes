@@ -91,7 +91,7 @@ describe("plans", () => {
   });
 
   test("balances from before plans become one grant that does not end", () => {
-    const old = new Database(":memory:");
+    const old = new Database(":memory:", { strict: true });
     const at = migrations.findIndex((sql) => sql.includes("CREATE TABLE credit_grants"));
     for (const sql of migrations.slice(0, at)) old.exec(sql);
     const t = Date.UTC(2026, 10, 1);

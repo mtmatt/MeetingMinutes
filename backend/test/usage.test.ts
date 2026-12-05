@@ -146,7 +146,7 @@ describe("usage dashboard", () => {
   test("meetings deleted before the archive existed are recovered from the ledger", () => {
     // The schema as it was before the archive, with charges for a meeting already gone.
     const at = migrations.findIndex((sql) => sql.includes("CREATE TABLE usage_archive"));
-    const old = new Database(":memory:");
+    const old = new Database(":memory:", { strict: true });
     for (const sql of migrations.slice(0, at)) old.exec(sql);
     const t = Date.UTC(2026, 10, 1);
     old.query("INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at) VALUES ('u1', 'u1', 'u1', 'x', 'member', $t, $t)").run({ t });
