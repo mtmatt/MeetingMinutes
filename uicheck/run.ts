@@ -183,6 +183,8 @@ async function context(browser: Browser, base: string, v: Variant, as: Screen["a
       document.head.appendChild(s);
     });
   }, STILL);
+  // Signed-out pages follow this browser's last choice (the new interface by default).
+  if (v.ui === "old") await ctx.addInitScript(() => localStorage.setItem("mm.ui", "old"));
   if (as !== "anon") {
     const H = { "content-type": "application/json", "x-mm-client": "1" };
     const account = info.accounts[v.id.replace(/[^a-z0-9]/g, "")]!;

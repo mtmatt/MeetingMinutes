@@ -73,8 +73,9 @@ export function insertUser(input: { username: string; displayName: string; passw
   const t = now();
   const password_hash = input.passwordHash;
   db.query(
-    `INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at)
-     VALUES ($id, $username, $display_name, $password_hash, $role, $t, $t)`,
+    // new_ui: the new interface is the default (the column's own default predates that).
+    `INSERT INTO users (id, username, display_name, password_hash, role, new_ui, created_at, updated_at)
+     VALUES ($id, $username, $display_name, $password_hash, $role, 1, $t, $t)`,
   ).run({ id, username: input.username, display_name: input.displayName, password_hash, role: input.role, t });
   return findUserById(id)!;
 }

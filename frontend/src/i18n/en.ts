@@ -547,8 +547,8 @@ export const en = {
   },
   settings: {
     newUi: "New interface",
-    newUiSwitch: "Use the new interface (preview)",
-    newUiHint: "Try the redesigned interface early. It applies to your account only, and you can switch back at any time.",
+    newUiSwitch: "Use the new interface",
+    newUiHint: "The new interface is now the default. This setting applies to your account only; turn it off to go back to the old interface.",
     email: "Email",
     emailLede: "Used to reset a forgotten password, and for payment receipts.",
     noEmail: "No email address yet. Add one so you can reset a forgotten password yourself.",

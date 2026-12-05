@@ -634,4 +634,8 @@ export const migrations: string[] = [
   CREATE INDEX credit_ledger_user ON credit_ledger(user_id, id DESC);
   CREATE UNIQUE INDEX credit_ledger_order ON credit_ledger(order_id) WHERE order_id IS NOT NULL;
   `,
+  // 26: the new interface is the default. Everyone moves to it, including those who had tried it
+  // and switched back (the column cannot tell them from those who never chose); anyone can still
+  // switch back in Settings. New accounts get it from insertUser.
+  `UPDATE users SET new_ui = 1;`,
 ];
