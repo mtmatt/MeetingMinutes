@@ -4,6 +4,7 @@ import { useI18n, type TKey } from "../i18n";
 import { clock, dateTime } from "../lib/format";
 import { listMicrophones, recorderSupport, type RecordSource, type SourceKind, type SourceState } from "../lib/recorder";
 import { deleteRecording, listRecordings, loadRecording, loadSlides, type RecordingMeta } from "../lib/recordingStore";
+import { SilentTabOption, useSilentTabChoice } from "./SilentTabOption";
 import { SlideOption, useSlidesChoice } from "./SlideOption";
 import { SlideStrip } from "./SlideStrip";
 import { finishSlides } from "../lib/slides";
@@ -187,6 +188,7 @@ export function Recorder({ rec, onRecorded }: { rec: RecordingController; onReco
   const noMic = source === "meeting" && micId === NO_MIC;
   const [pending, setPending] = useState<RecordingMeta[]>([]);
   const [captureSlides, setCaptureSlides] = useSlidesChoice();
+  const [silentTab, setSilentTab] = useSilentTabChoice();
 
   const refreshMics = useCallback(async () => {
     setMics(await listMicrophones().catch(() => []));
@@ -367,13 +369,14 @@ export function Recorder({ rec, onRecorded }: { rec: RecordingController; onReco
                 <li>{t("recorder.step1")}</li>
                 <li>{t("recorder.step2")}</li>
                 {/* Headphones only matter when a microphone could pick up the speakers. */}
-                {!noMic && (
+                {!noMic && !silentTab && (
                   <li>
                     <Headphones /> {t("recorder.step3")}
                   </li>
                 )}
               </ol>
               {noMic && <p className="rec-nomic-note">{t("recorder.noMicNote")}</p>}
+              <SilentTabOption checked={silentTab} onChange={setSilentTab} />
               <SlideOption kind="record" checked={captureSlides} onChange={setCaptureSlides} />
             </div>
           )}
@@ -417,7 +420,7 @@ export function Recorder({ rec, onRecorded }: { rec: RecordingController; onReco
           )}
 
           <div className="rec-start">
-            <button type="button" className="btn btn-primary btn-lg" onClick={() => void rec.start(source, micId && micId !== NO_MIC ? micId : undefined, !noMic, captureSlides)} disabled={rec.phase === "starting"}>
+            <button type="button" className="btn btn-primary btn-lg" onClick={() => void rec.start(source, micId && micId !== NO_MIC ? micId : undefined, !noMic, captureSlides, silentTab)} disabled={rec.phase === "starting"}>
               {rec.phase === "starting" ? <span className="spinner" /> : <span className="rec-dot static" />}
               {rec.error ? t("recorder.tryAgain") : source === "meeting" ? t("recorder.startMeeting") : t("recorder.startMic")}
             </button>
