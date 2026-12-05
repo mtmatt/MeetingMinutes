@@ -8,6 +8,7 @@ import { DataFlowNote, SummaryComposer, defaultOutputLanguage, normalizeRequest,
 import { useI18n, type TFn } from "../i18n";
 import { bytes, clock, fromLocalInput, monthDay, time, toLocalInput } from "../lib/format";
 import { Recorder, revealSource, sourceAlert, sourceScope } from "../components/Recorder";
+import { useRecordingAlerts } from "../components/recordingAlerts";
 import { Stepper } from "../components/Stepper";
 import { useRecording, type RecordedFile, type RecordingController } from "../lib/useRecording";
 import { useConfirm } from "../components/Modal";
@@ -107,6 +108,7 @@ export function UploadPage() {
   const mode: "file" | "record" = params.get("mode") === "record" ? "record" : "file";
   const setMode = (m: "file" | "record") => setParams(m === "record" ? { mode: "record" } : {}, { replace: true });
   const rec = useRecording();
+  useRecordingAlerts(rec);
   const recordingBusy = rec.active;
   const [recording, setRecording] = useState<{ id: string; durationMs: number } | null>(null);
   const { data: templates } = useTemplates();

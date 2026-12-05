@@ -691,6 +691,7 @@ export const en = {
     alertMicEnded: "Microphone disconnected",
     alertMeetingSilent: "No signal from meeting audio",
     alertMicSilent: "No signal from the microphone",
+    notifyBody: "The recording needs your attention. Click to go back to it.",
     handle: "Fix",
     notUsed: "Not used",
     droppedMeeting: "You chose to continue with the mic only",

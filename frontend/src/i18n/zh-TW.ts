@@ -693,6 +693,7 @@ export const zhTW: Dict = {
     alertMicEnded: "麥克風中斷",
     alertMeetingSilent: "會議聲音暫時沒有訊號",
     alertMicSilent: "麥克風暫時沒有訊號",
+    notifyBody: "錄音需要你處理，點這裡回到錄音頁面。",
     handle: "處理",
     notUsed: "未使用",
     droppedMeeting: "已選擇只用麥克風繼續",
