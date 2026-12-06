@@ -261,7 +261,25 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
   const confirm = useConfirm();
   const toast = useToast();
   const qc = useQueryClient();
+  const { user, setUser } = useAuth();
   const [videoMode, setVideoMode] = useState(false);
+  // Whether exported files say who spoke: the meeting's own setting (chosen when it was added),
+  // changed here at once and saved with it. The account takes it as the choice for next time.
+  const savedSpeakerNames = meeting.options.exportSpeakers !== false;
+  const [speakerNames, setSpeakerNames] = useState(savedSpeakerNames);
+  useEffect(() => setSpeakerNames(savedSpeakerNames), [savedSpeakerNames]);
+  const saveSpeakerNames = async (on: boolean) => {
+    setSpeakerNames(on);
+    try {
+      await api.updateMeeting(meeting.id, { exportSpeakers: on });
+      if (user) setUser({ ...user, exportSpeakers: on });
+      await qc.invalidateQueries({ queryKey: ["meeting", meeting.id] });
+    } catch (e) {
+      // Back to what the meeting has, whatever else was pressed meanwhile.
+      setSpeakerNames(savedSpeakerNames);
+      toast.error(e);
+    }
+  };
   const [tab, setTab] = useState<"transcript" | "summary">("transcript");
   const [resplit, setResplit] = useState(false);
   const summarySelection = useSummarySelection(meeting.summaries);
@@ -444,6 +462,23 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
               >
                 {(close) => (
                   <>
+                    {/* For every file below. A switch: using it leaves the menu open, and changes
+                        nothing about the menu's size (it is placed once, when it opens). */}
+                    <button
+                      type="button"
+                      className="menu-item menu-item-rich menu-item-switch"
+                      role="menuitemcheckbox"
+                      aria-checked={speakerNames}
+                      onClick={() => void saveSpeakerNames(!speakerNames)}
+                    >
+                      <Users />
+                      <span>
+                        <span className="menu-item-title">{t("meeting.exportSpeakers")}</span>
+                        <span className="menu-item-desc">{t("meeting.exportSpeakersNote")}</span>
+                      </span>
+                      <span className={`end switch-state ${speakerNames ? "on" : ""}`}>{speakerNames ? t("common.on") : t("common.off")}</span>
+                    </button>
+                    <div className="menu-sep" />
                     {exportable && (
                       <>
                         <div className="menu-label smallcaps">
@@ -453,16 +488,16 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
                         </div>
                         <SummaryExportItems
                           onExport={(withTranscript) => {
-                            summaryInfo.exportMarkdown(exportable, withTranscript);
+                            summaryInfo.exportMarkdown(exportable, withTranscript, speakerNames);
                             close();
                           }}
                           onGoogleDoc={(withTranscript) => {
-                            summaryInfo.exportGoogleDoc(exportable, withTranscript);
+                            summaryInfo.exportGoogleDoc(exportable, withTranscript, speakerNames);
                             close();
                           }}
                           onPdf={() => {
                             close();
-                            summaryInfo.exportPdf(exportable);
+                            summaryInfo.exportPdf(exportable, speakerNames);
                           }}
                         />
                         <div className="menu-sep" />
@@ -476,7 +511,7 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
                       ["vtt", "WebVTT", ".vtt"],
                       ["json", "JSON", ".json"],
                     ].map(([f, label, ext]) => (
-                      <a key={f} className="menu-item" href={mediaUrl.export(meeting.id, f!)} download>
+                      <a key={f} className="menu-item" href={mediaUrl.export(meeting.id, f!, speakerNames)} download>
                         {label}
                         <span className="end mono">{ext}</span>
                       </a>

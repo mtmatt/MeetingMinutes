@@ -129,6 +129,8 @@ export function publicUser(u: UserRow) {
     mediaRetentionDays: u.media_retention_days ?? null,
     /** The first-use guide: whether it is over, and the steps the person went past. */
     guide: guideState(u.guide),
+    /** Their last choice of whether exports say who spoke; the next recording they add starts with it. */
+    exportSpeakers: !!u.export_speakers,
     email: u.email,
     emailVerified: !!u.email_verified_at,
     /** "prepaid": transcription and summaries are paid for with points (credits, in thousandths); "exempt": free. */

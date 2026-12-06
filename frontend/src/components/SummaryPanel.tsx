@@ -399,13 +399,14 @@ export function useSummaryInfo(meeting: MeetingDetail) {
     if (s.templateId?.startsWith("builtin-")) return tMaybe(`builtin.${s.templateId}.name`) ?? s.templateName ?? t("summary.custom");
     return s.templateName ?? t("summary.custom");
   };
-  const exportOf = (s: Summary, withTranscript: boolean): SummaryExport => ({
+  const exportOf = (s: Summary, withTranscript: boolean, speakerNames: boolean): SummaryExport => ({
     slideWord: t("slides.word"),
     meeting,
     summary: s,
     version: versionOf(s),
     templateLabel: labelOf(s),
     withTranscript,
+    speakerNames,
     locale,
     transcriptHeading: t("meeting.transcript"),
   });
@@ -415,16 +416,17 @@ export function useSummaryInfo(meeting: MeetingDetail) {
     const version = summaries.length > 1 ? ` v${versionOf(s)}` : "";
     return `${meeting.title} ${kind}${version}`;
   };
-  const exportMarkdown = (s: Summary, withTranscript: boolean) => {
-    downloadText(`${safeFileName(nameOf(s, withTranscript))}.md`, summaryMarkdown(exportOf(s, withTranscript)));
+  // `speakerNames` off (the Export menu's switch): the file does not say who spoke.
+  const exportMarkdown = (s: Summary, withTranscript: boolean, speakerNames: boolean) => {
+    downloadText(`${safeFileName(nameOf(s, withTranscript))}.md`, summaryMarkdown(exportOf(s, withTranscript, speakerNames)));
   };
   /**
    * A new Google Doc in the person's Drive when the server has a Google client
    * ID; otherwise the formatted summary is copied for pasting into one. Called
    * straight from a click: it may open Google's sign-in window.
    */
-  const exportGoogleDoc = (s: Summary, withTranscript: boolean) => {
-    const x = exportOf(s, withTranscript);
+  const exportGoogleDoc = (s: Summary, withTranscript: boolean, speakerNames: boolean) => {
+    const x = exportOf(s, withTranscript, speakerNames);
     const doc = summaryDocument(x, t);
     const open = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
     if (!googleClientId) {
@@ -458,8 +460,8 @@ export function useSummaryInfo(meeting: MeetingDetail) {
    * browser's print dialog ("Save as PDF"): the slides the summary shows where
    * it shows them, and every slide in the transcript where it appeared.
    */
-  const exportPdf = (s: Summary) => {
-    const x: SummaryExport = { ...exportOf(s, true), slideImages: (id) => slideUrl(meeting.id, id) };
+  const exportPdf = (s: Summary, speakerNames: boolean) => {
+    const x: SummaryExport = { ...exportOf(s, true, speakerNames), slideImages: (id) => slideUrl(meeting.id, id) };
     printAsPdf(summaryDocument(x, t).body, nameOf(s, true)).catch((e: unknown) => toast.error(e));
   };
   return { versionOf, labelOf, exportMarkdown, exportGoogleDoc, exportPdf };

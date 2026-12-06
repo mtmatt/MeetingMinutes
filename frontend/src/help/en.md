@@ -85,16 +85,17 @@ A few things worth knowing:
 
 Open “{{upload.step3}}” at the foot of the page. The defaults suit most meetings; these are the cases for changing them:
 
-![Transcription settings: the meeting's language, the number of speakers, vocabulary, and the form of Chinese text](upload-settings.webp)
+![Transcription settings: the meeting's language, the number of speakers, whether exports name them, vocabulary, and the form of Chinese text](upload-settings.webp)
 
 - **{{upload.language}}**: “{{lang.auto}}” copes with speech that mixes Chinese and English. When the whole meeting is in one language, naming it is steadier.
 - **{{upload.speakers}}**: when you know how many people speak, choose “{{upload.speakersExact}}” and give the number, and two people who sound alike are not merged into one. When unsure, choose “{{upload.speakersRange}}” and make it generous.
+- **{{upload.exportSpeakers}}**: turned off, files exported from this meeting do not say who spoke (the transcript on screen still does): see [Exporting](#export). Your account remembers your last choice, and the next recording you add, on any device, starts with it; a preset that holds this setting, when applied, decides instead.
 - **{{upload.vocabulary}}**: the names, products and abbreviations this meeting will use, so that they are more likely to be written correctly. Those you use often can be kept as a list and added with one click: see [{{nav.glossaries}}](#glossaries).
 - **{{upload.script}}**: affects Chinese only; English is left as it is.
 
 ### Presets {#presets}
 
-When the same kind of meeting needs the same settings every time, set them, then press “{{presets.saveAs}}” at the top of the page and give them a name (“Weekly meeting”, say). Next time choose it under “{{presets.label}}” and the language, speakers, vocabulary and summary template are filled in at once; a preset can also be marked to be applied by itself whenever you add a recording.
+When the same kind of meeting needs the same settings every time, set them, then press “{{presets.saveAs}}” at the top of the page and give them a name (“Weekly meeting”, say). Next time choose it under “{{presets.label}}” and the language, speakers, whether exports name them, vocabulary and summary template are filled in at once; a preset can also be marked to be applied by itself whenever you add a recording.
 
 ## The library and progress {#status}
 
@@ -187,7 +188,7 @@ When the transcript is done, “{{meeting.summary}}” at the right is ready. If
 
 Press “{{meeting.export}}” at the top right of a meeting:
 
-![The export menu: the summary as .md (with the whole transcript if wanted) or .pdf, or copied to Google Docs; the transcript as txt, md, srt, vtt or json](export.webp)
+![The export menu: the switch for naming the speakers at the top; the summary as .md (with the whole transcript if wanted) or .pdf, or copied to Google Docs; the transcript as txt, md, srt, vtt or json](export.webp)
 
 | You want                                 | Choose                                                                                                                                                                                                 |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -201,6 +202,8 @@ Press “{{meeting.export}}” at the top right of a meeting:
 | The recording itself                     | “{{meeting.exportMedia}}” at the bottom of the menu; “{{meeting.exportMediaCompact}}” once the recording has been reduced to its sound, and absent once it has been deleted after its retention period |
 
 With several versions of a summary, the one on screen is exported.
+
+“{{meeting.exportSpeakers}}”, at the top of the menu, starts as it was set when the recording was added (on, unless you changed it). Turned off, each passage of an exported transcript keeps its time but not who spoke, and the meeting's details at the head of a file do not list the speakers; this holds for every format in the menu. A summary's own text is what the model wrote, and names in it are not taken out. The choice stays with the meeting, on whatever device you open it; it can also be made when the recording is added (see [Transcription settings](#settings)).
 
 **Google Docs** works in one of two ways, and the menu says which: where the site is connected to Google, a new document is made in your Drive; where it is not, the summary is copied with its formatting, to paste into a new Google Doc.
 

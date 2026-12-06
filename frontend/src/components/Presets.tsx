@@ -2,27 +2,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bookmark, Save } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "../api/client";
-import type { Preset, PresetInput, SummaryRequest, TranscribeOptions } from "../api/types";
+import type { Preset, PresetInput } from "../api/types";
 import { useI18n } from "../i18n";
 import { Modal, useConfirm } from "./Modal";
+import { samePresetValue, type PresetValue } from "../lib/presetValue";
 import { templateName, useTemplates } from "./SummaryComposer";
 import { useToast } from "./Toast";
-
-/** What a preset holds, as compared with the upload form: the transcription options and the automatic summary. */
-export interface PresetValue {
-  options: TranscribeOptions;
-  summary: SummaryRequest | null;
-}
-
-/** Same settings, whatever the key order or the spacing of the vocabulary. */
-export function samePresetValue(a: PresetValue, b: PresetValue): boolean {
-  const norm = (v: PresetValue) =>
-    JSON.stringify({
-      o: { ...v.options, vocabulary: v.options.vocabulary.trim() },
-      s: v.summary && { templateId: v.summary.templateId, prompt: v.summary.prompt.trim(), outputLanguage: v.summary.outputLanguage },
-    });
-  return norm(a) === norm(b);
-}
 
 export function usePresets() {
   return useQuery({ queryKey: ["presets"], queryFn: api.presets, staleTime: 60_000 });
@@ -44,7 +29,8 @@ export function usePresetLine(): (v: PresetValue) => string {
     const terms = o.vocabulary.split(/[,，、\n]+/).filter((w) => w.trim()).length;
     const tpl = v.summary?.templateId ? data?.templates.find((x) => x.id === v.summary!.templateId) : undefined;
     const summary = v.summary ? t("presets.lineSummary", { name: tpl ? templateName(tpl, tMaybe) : t("summary.custom") }) : t("presets.lineNoSummary");
-    return [tMaybe(`lang.${o.language}`) ?? o.language, speakers, terms ? t("upload.vocabularyCount", { n: terms }) : null, summary].filter(Boolean).join(" · ");
+    const unnamed = o.diarize && o.exportSpeakers === false ? t("upload.exportSpeakersOffShort") : null;
+    return [tMaybe(`lang.${o.language}`) ?? o.language, speakers, terms ? t("upload.vocabularyCount", { n: terms }) : null, unnamed, summary].filter(Boolean).join(" · ");
   };
 }
 

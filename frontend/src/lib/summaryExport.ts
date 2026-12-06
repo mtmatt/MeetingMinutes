@@ -79,10 +79,11 @@ export function transcriptRuns(meeting: MeetingDetail, breaks: number[] = []): T
 /** "：" after a name in Chinese, ": " in English. */
 export const nameColon = (locale: Locale) => (locale === "zh-TW" ? "：" : ": ");
 
-function transcriptMarkdown(meeting: MeetingDetail, locale: Locale): string {
+/** The transcript as paragraphs, each led by its time and, with `speakerNames`, who spoke. */
+function transcriptMarkdown(meeting: MeetingDetail, locale: Locale, speakerNames: boolean): string {
   const colon = nameColon(locale);
   return transcriptRuns(meeting)
-    .map((r) => `**[${stamp(r.start)}]${r.who ? ` ${r.who}` : ""}${colon}**${r.text}`)
+    .map((r) => (speakerNames ? `**[${stamp(r.start)}]${r.who ? ` ${r.who}` : ""}${colon}**${r.text}` : `**[${stamp(r.start)}]** ${r.text}`))
     .join("\n\n");
 }
 
@@ -118,6 +119,12 @@ export interface SummaryExport {
   /** Localized template name as shown in the app. */
   templateLabel: string;
   withTranscript: boolean;
+  /**
+   * Say who spoke. Off: the transcript's paragraphs carry only their time, and the
+   * meeting's details do not list the speakers. The summary's own text is the
+   * model's and stays as written.
+   */
+  speakerNames: boolean;
   locale: Locale;
   transcriptHeading: string;
   /** Lead with YAML front matter carrying the meeting details (default true; a file needs it, pasted text does not). */
@@ -161,7 +168,7 @@ export function summaryMarkdown(x: SummaryExport): string {
     `date: ${q(localIso(meeting.occurredAt ?? meeting.createdAt))}`,
   ];
   if (meeting.durationSec != null) fm.push(`duration: ${q(stamp(meeting.durationSec))}`);
-  if (meeting.speakers.length) fm.push(`speakers: [${meeting.speakers.map((s) => q(s.name)).join(", ")}]`);
+  if (x.speakerNames && meeting.speakers.length) fm.push(`speakers: [${meeting.speakers.map((s) => q(s.name)).join(", ")}]`);
   fm.push(
     `summary_template: ${q(x.templateLabel)}`,
     `summary_version: ${x.version}`,
@@ -172,7 +179,7 @@ export function summaryMarkdown(x: SummaryExport): string {
   const body = slideRefsAsText((summary.content ?? "").trim(), meeting, x.slideWord ?? "Slide");
   let out = `${x.frontMatter === false ? "" : `${fm.join("\n")}\n\n`}${body}\n`;
   if (x.withTranscript && meeting.segments.length) {
-    out += `\n---\n\n## ${x.transcriptHeading}\n\n${transcriptMarkdown(meeting, x.locale)}\n`;
+    out += `\n---\n\n## ${x.transcriptHeading}\n\n${transcriptMarkdown(meeting, x.locale, x.speakerNames)}\n`;
   }
   return out;
 }

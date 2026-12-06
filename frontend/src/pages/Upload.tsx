@@ -1,9 +1,10 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, AlertTriangle, AudioLines, ChevronRight, Coins, Download, FileAudio, FileVideo, LogIn, Mic, Minus, Pause, Play, Plus, RefreshCw, FolderOpen, Square, Upload as UploadIcon, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { useBlocker, useNavigate, useSearchParams } from "react-router";
 import { ApiError, api, uploadFile } from "../api/client";
 import type { Preset, Script, SummaryRequest, TranscribeOptions } from "../api/types";
-import { PresetBar, usePresets, type PresetValue } from "../components/Presets";
+import { PresetBar, usePresets } from "../components/Presets";
 import { DataFlowNote, SummaryComposer, defaultOutputLanguage, normalizeRequest, useTemplates } from "../components/SummaryComposer";
 import { useI18n, type TFn } from "../i18n";
 import { bytes, clock, fromLocalInput, monthDay, time, toLocalInput } from "../lib/format";
@@ -24,6 +25,7 @@ import { SlideOption, useSlidesChoice } from "../components/SlideOption";
 import { GlossaryPicker } from "../components/GlossaryPicker";
 import { SlideStrip } from "../components/SlideStrip";
 import { scanVideo, type CapturedSlide } from "../lib/slides";
+import type { PresetValue } from "../lib/presetValue";
 
 /** Slides picked from the chosen video, as the page shows them. */
 interface SlideScan {
@@ -79,7 +81,7 @@ export function UploadPage() {
   const confirm = useConfirm();
   const toast = useToast();
   const navigate = useNavigate();
-  const { uploadLimitBytes: limit, helpContact, mediaPolicy, refine: refineInfo } = useAuth();
+  const { uploadLimitBytes: limit, helpContact, mediaPolicy, refine: refineInfo, user, setUser } = useAuth();
 
   const [file, setFile] = useState<File | null>(null);
   const [mediaDuration, setMediaDuration] = useState<number | null>(null);
@@ -95,6 +97,24 @@ export function UploadPage() {
   const [autoSummary, setAutoSummary] = useState(true);
   // Correct the transcript with a hosted model once it is transcribed (offered only when the site has it on).
   const [refine, setRefine] = useState(false);
+  // Whether files exported from the meeting say who spoke: it starts as the person's last choice,
+  // kept with their account. That may have been made on another device since this page loaded, so
+  // the account is read again when the form opens; it fills the switch until the person (or a
+  // preset that says) has set it here.
+  const accountExportSpeakers = user?.exportSpeakers ?? true;
+  const [exportSpeakers, setExportSpeakers] = useState(accountExportSpeakers);
+  const exportSpeakersSet = useRef(false);
+  const chooseExportSpeakers = useCallback((on: boolean) => {
+    exportSpeakersSet.current = true;
+    setExportSpeakers(on);
+  }, []);
+  const qc = useQueryClient();
+  useEffect(() => {
+    void qc.invalidateQueries({ queryKey: ["auth"] });
+  }, [qc]);
+  useEffect(() => {
+    if (!exportSpeakersSet.current) setExportSpeakers(accountExportSpeakers);
+  }, [accountExportSpeakers]);
   const [summary, setSummary] = useState<SummaryRequest>({
     templateId: "builtin-minutes",
     prompt: "",
@@ -289,8 +309,9 @@ export function UploadPage() {
       vocabulary: vocabulary.trim(),
       script,
       refine: refine && !!refineInfo?.available,
+      exportSpeakers,
     }),
-    [language, speakerMode, exact, range, vocabulary, script, refine, refineInfo?.available],
+    [language, speakerMode, exact, range, vocabulary, script, refine, refineInfo?.available, exportSpeakers],
   );
 
   const presetValue: PresetValue = useMemo(() => ({ options, summary: autoSummary ? summary : null }), [options, autoSummary, summary]);
@@ -312,9 +333,11 @@ export function UploadPage() {
     setVocabulary(o.vocabulary);
     setScript(o.script);
     setRefine(!!o.refine);
+    // A preset saved before this setting existed says nothing of it: the form keeps what it has.
+    if (o.exportSpeakers != null) chooseExportSpeakers(o.exportSpeakers);
     setAutoSummary(!!p.summary);
     if (p.summary) setSummary(p.summary);
-  }, []);
+  }, [chooseExportSpeakers]);
 
   // The default preset fills the form when the page opens.
   const presets = usePresets();
@@ -349,6 +372,8 @@ export function UploadPage() {
           durationSec: mediaDuration != null && mediaDuration > 0 ? mediaDuration : null,
         });
         target.current = { meetingId: meeting.id, chunkSize, file };
+        // The server took this as the person's choice for next time; so does this page's copy of the account.
+        if (user && (user.exportSpeakers ?? true) !== exportSpeakers) setUser({ ...user, exportSpeakers });
       } else {
         await api.updateMeeting(target.current.meetingId, { title: title.trim(), occurredAt: fromLocalInput(occurredAt) });
       }
@@ -470,6 +495,7 @@ export function UploadPage() {
           : t("upload.speakersOff"),
     t(script === "zh-TW" ? "upload.scriptTW" : script === "zh-CN" ? "upload.scriptCN" : "upload.scriptNone"),
     vocabulary.trim() ? t("upload.vocabularyCount", { n: vocabulary.split(/[,，、\n]+/).filter((w) => w.trim()).length }) : null,
+    speakerMode !== "off" && !exportSpeakers ? t("upload.exportSpeakersOffShort") : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -673,6 +699,18 @@ export function UploadPage() {
                 </div>
                 <span className="field-hint">{t("upload.speakersHint")}</span>
               </div>
+
+              {/* Nothing to name when speakers are not told apart. */}
+              {speakerMode !== "off" && (
+                <div className="field">
+                  <label className="switch">
+                    <input type="checkbox" checked={exportSpeakers} onChange={(e) => chooseExportSpeakers(e.target.checked)} />
+                    <span className="switch-track" />
+                    <span className="switch-label">{t("upload.exportSpeakers")}</span>
+                  </label>
+                  <span className="field-hint">{t("upload.exportSpeakersHint")}</span>
+                </div>
+              )}
 
               <div className="field">
                 <label htmlFor="vocab">
