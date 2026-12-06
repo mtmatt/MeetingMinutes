@@ -30,6 +30,7 @@ import {
   deleteUserSessions,
   findUserById,
   findUserByUsername,
+  GUIDE_STEPS,
   hashPassword,
   insertUser,
   publicUser,
@@ -412,6 +413,8 @@ meRoutes.patch("/", async (c) => {
       newUi: z.boolean().optional(),
       // How long to keep their recordings after transcription: 7 or 30 days; null: as long as the site does.
       mediaRetentionDays: z.union([z.literal(7), z.literal(30)]).nullable().optional(),
+      // The first-use guide: over or not, and the steps gone past (sent whole; it replaces what was kept).
+      guide: z.object({ done: z.boolean(), seen: z.array(z.enum(GUIDE_STEPS)).max(GUIDE_STEPS.length) }).optional(),
     }),
   );
   const user = c.get("user");
@@ -419,7 +422,8 @@ meRoutes.patch("/", async (c) => {
     `UPDATE users SET display_name = COALESCE($dn, display_name), locale = CASE WHEN $setLocale THEN $locale ELSE locale END,
        theme = CASE WHEN $setTheme THEN $theme ELSE theme END,
        new_ui = CASE WHEN $newUi IS NULL THEN new_ui ELSE $newUi END,
-       media_retention_days = CASE WHEN $setRetention THEN $retention ELSE media_retention_days END, updated_at = $t WHERE id = $id`,
+       media_retention_days = CASE WHEN $setRetention THEN $retention ELSE media_retention_days END,
+       guide = COALESCE($guide, guide), updated_at = $t WHERE id = $id`,
   ).run({
     id: user.id,
     dn: input.displayName ?? null,
@@ -430,6 +434,7 @@ meRoutes.patch("/", async (c) => {
     newUi: input.newUi === undefined ? null : input.newUi ? 1 : 0,
     setRetention: input.mediaRetentionDays !== undefined ? 1 : 0,
     retention: input.mediaRetentionDays ?? null,
+    guide: input.guide ? JSON.stringify({ done: input.guide.done, seen: GUIDE_STEPS.filter((s) => input.guide!.seen.includes(s)) }) : null,
     t: now(),
   });
   return c.json({ user: publicUser(findUserById(user.id)!) });

@@ -1,5 +1,6 @@
 import { Navigate, Outlet, createBrowserRouter, useLocation } from "react-router";
 import { AnnouncementBanners } from "./components/Announcements";
+import { Guide } from "./components/Guide";
 import { Masthead } from "./components/Masthead";
 import { Seal } from "./components/Seal";
 import { RouteError } from "./components/RouteError";
@@ -27,6 +28,7 @@ const pages = {
   terms: () => import("./pages/Terms"),
   pricing: () => import("./pages/Pricing"),
   usage: () => import("./pages/Usage"),
+  help: () => import("./pages/Help"),
   announcements: () => import("./pages/Announcements"),
 };
 
@@ -69,6 +71,7 @@ function Protected() {
     <>
       <Masthead />
       <AnnouncementBanners />
+      <Guide />
       <main className="page">
         <Outlet />
       </main>
@@ -135,6 +138,8 @@ export const router = createBrowserRouter([
     { path: "/terms", lazy: async () => ({ Component: (await pages.terms()).TermsPage }) },
     // What is sold and for how much (NT$): for anyone, signed in or not.
     { path: "/pricing", lazy: async () => ({ Component: (await pages.pricing()).PricingPage }) },
+    // How to use the site, with pictures: for anyone, signed in or not.
+    { path: "/help", lazy: async () => ({ Component: (await pages.help()).HelpPage }) },
     { path: "*", element: <NotFoundPage /> },
   ],
   },

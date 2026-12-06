@@ -14,6 +14,8 @@ export interface User {
   newUi?: boolean;
   /** How long they keep recordings after transcription (7 or 30 days); null: as long as the site does. */
   mediaRetentionDays?: 7 | 30 | null;
+  /** The first-use guide: whether it is over, and the steps the person went past (absent from older servers). */
+  guide?: GuideState;
   email: string | null;
   emailVerified: boolean;
   /** "prepaid": transcription and summaries are paid for with points; "exempt": free. */
@@ -22,6 +24,15 @@ export interface User {
   credits: number;
   createdAt: number;
   lastLoginAt: number | null;
+}
+
+/** A step of the first-use guide (lib/guide.ts has their order). */
+export type GuideStep = "plan" | "add" | "transcript" | "summary" | "export";
+export interface GuideState {
+  /** Finished or closed: it is not shown. */
+  done: boolean;
+  /** Steps the person went past themselves; the others are told from what the account holds. */
+  seen: GuideStep[];
 }
 
 export type MeetingStatus = "uploading" | "queued" | "processing" | "ready" | "failed";

@@ -11,6 +11,8 @@ describe("the front page", () => {
     expect(await front.text()).toContain("<title>welcome</title>");
     expect(await (await visitor.get("/login")).text()).toContain("<title>app</title>");
     expect(await (await visitor.get("/pricing")).text()).toContain("<title>app</title>");
+    // The help page too, although its pictures live in a folder (/help-shots) beside it.
+    expect(await (await visitor.get("/help")).text()).toContain("<title>app</title>");
     // The landing page's own files are served from its folder.
     expect(await (await visitor.get("/welcome/index.html")).text()).toContain("<title>welcome</title>");
   });

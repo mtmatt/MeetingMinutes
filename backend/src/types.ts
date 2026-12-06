@@ -14,6 +14,8 @@ export interface UserRow {
   new_ui: number;
   /** Days to keep recordings (7 or 30); null: as long as the site keeps them. */
   media_retention_days: number | null;
+  /** The first-use guide, as JSON: {"done": boolean, "seen": [step ids]}; null: not begun. */
+  guide: string | null;
   created_at: number;
   updated_at: number;
   last_login_at: number | null;
