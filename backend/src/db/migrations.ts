@@ -638,4 +638,11 @@ export const migrations: string[] = [
   // and switched back (the column cannot tell them from those who never chose); anyone can still
   // switch back in Settings. New accounts get it from insertUser.
   `UPDATE users SET new_ui = 1;`,
+  // 27: the first-use guide (add a recording, read its transcript, write a summary, export).
+  // users.guide is JSON, {"done": boolean, "seen": [step ids]}; NULL: not begun. Accounts
+  // that already have a recording know their way around: it is finished for them.
+  `
+  ALTER TABLE users ADD COLUMN guide TEXT;
+  UPDATE users SET guide = '{"done":true,"seen":[]}' WHERE id IN (SELECT owner_id FROM meetings);
+  `,
 ];

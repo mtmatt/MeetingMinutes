@@ -1,0 +1,213 @@
+/*
+ * The help page (/help): the landing page's look, like the price list and the terms
+ * beside it (HelpPage forces data-ui="next"), so every rule here is written for it.
+ * A table of contents that stays in view beside a reading column of text and pictures.
+ */
+
+[data-ui="next"] .terms-body.help-body {
+  max-width: 1120px;
+  padding: 72px 24px 96px;
+}
+[data-ui="next"] .help-layout {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 760px);
+  justify-content: space-between;
+  gap: 0 48px;
+  margin-top: 64px;
+  padding-top: 48px;
+  border-top: 1px solid var(--rule);
+}
+
+/* Contents: one link a section, the list staying put while the text scrolls. */
+[data-ui="next"] .help-toc {
+  position: sticky;
+  top: calc(var(--masthead-h) + 24px);
+  align-self: start;
+  max-height: calc(100vh - var(--masthead-h) - 48px);
+  overflow-y: auto;
+}
+[data-ui="next"] .help-toc h2 {
+  margin: 0 0 12px;
+  font-size: var(--step--2);
+  font-weight: 500;
+  color: var(--ink-3);
+}
+[data-ui="next"] .help-toc ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+[data-ui="next"] .help-toc a {
+  display: block;
+  padding: 8px 0;
+  font-size: var(--step--1);
+  line-height: 1.4;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+[data-ui="next"] .help-toc a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Sections: a hairline between, headings that clear the fixed header when jumped to. */
+[data-ui="next"] .help-section {
+  padding: 0 0 56px;
+  font-size: var(--step-0);
+  line-height: 1.75;
+  color: var(--ink-2);
+}
+[data-ui="next"] .help-section + .help-section {
+  padding-top: 56px;
+  border-top: 1px solid var(--rule);
+}
+[data-ui="next"] .help-section h2,
+[data-ui="next"] .help-section h3 {
+  scroll-margin-top: calc(var(--masthead-h) + 24px);
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: -0.01em;
+  border: 0;
+  padding: 0;
+}
+[data-ui="next"] .help-section h2 {
+  margin: 0 0 20px;
+  font-family: var(--font-display);
+  font-size: var(--step-3);
+  font-weight: 450;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+[data-ui="next"] .help-section h3 {
+  margin: 40px 0 12px;
+  font-family: var(--font-sans);
+  font-size: var(--h3-size);
+  font-weight: var(--h3-weight);
+  line-height: var(--h3-leading);
+}
+[data-ui="next"] .help-section p,
+[data-ui="next"] .help-section ul,
+[data-ui="next"] .help-section ol {
+  margin: 0 0 16px;
+  max-width: 68ch;
+}
+[data-ui="next"] .help-section li {
+  margin: 6px 0;
+}
+[data-ui="next"] .help-section strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+[data-ui="next"] .help-section a {
+  color: var(--ink);
+}
+[data-ui="next"] .help-section blockquote {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  max-width: 68ch;
+  border: 1px solid var(--rule);
+  border-left: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: var(--step--1);
+  line-height: 1.65;
+}
+[data-ui="next"] .help-section blockquote > :last-child {
+  margin-bottom: 0;
+}
+[data-ui="next"] .help-section table {
+  width: 100%;
+  margin: 0 0 16px;
+  border-collapse: collapse;
+  font-size: var(--step--1);
+  line-height: 1.6;
+}
+[data-ui="next"] .help-section th,
+[data-ui="next"] .help-section td {
+  padding: 10px 16px 10px 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+[data-ui="next"] .help-section th {
+  font-weight: 500;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+[data-ui="next"] .help-section td:first-child {
+  color: var(--ink);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* A picture of the app: framed like a window on the paper; a click enlarges it. */
+[data-ui="next"] .help-shot {
+  margin: 24px 0 28px;
+}
+[data-ui="next"] .help-shot button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  overflow: hidden;
+  cursor: zoom-in;
+  box-shadow:
+    0 2px 4px -1px rgb(28 27 24 / 0.06),
+    0 20px 40px -24px rgb(28 27 24 / 0.22);
+}
+[data-ui="next"] .help-shot button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+[data-ui="next"] .help-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+[data-ui="next"] .help-guide .btn {
+  margin-top: 4px;
+}
+
+@media (max-width: 960px) {
+  [data-ui="next"] .help-layout {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 40px;
+    padding-top: 32px;
+  }
+  /* Contents first, as a short list in two columns. */
+  [data-ui="next"] .help-toc {
+    position: static;
+    max-height: none;
+    margin-bottom: 40px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--rule);
+  }
+  [data-ui="next"] .help-toc ol {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 24px;
+  }
+  [data-ui="next"] .help-toc a {
+    padding: 10px 0;
+  }
+}
+@media (max-width: 860px) {
+  [data-ui="next"] .terms-body.help-body {
+    padding: 40px 16px 72px;
+  }
+  [data-ui="next"] .help-section {
+    padding-bottom: 40px;
+  }
+  [data-ui="next"] .help-section + .help-section {
+    padding-top: 40px;
+  }
+  [data-ui="next"] .help-section td:first-child,
+  [data-ui="next"] .help-section th {
+    white-space: normal;
+  }
+}

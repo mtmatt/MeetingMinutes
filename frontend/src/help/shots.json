@@ -1,0 +1,206 @@
+{
+  "en": {
+    "account-menu": [
+      900,
+      1174
+    ],
+    "add-menu": [
+      1140,
+      450
+    ],
+    "billing": [
+      1520,
+      760
+    ],
+    "export": [
+      1026,
+      1674
+    ],
+    "glossaries": [
+      1520,
+      773
+    ],
+    "guide": [
+      1520,
+      721
+    ],
+    "guide-meeting": [
+      1520,
+      822
+    ],
+    "library": [
+      1520,
+      979
+    ],
+    "meeting": [
+      1520,
+      1021
+    ],
+    "meeting-menu": [
+      542,
+      516
+    ],
+    "processing": [
+      1520,
+      567
+    ],
+    "record": [
+      1520,
+      1178
+    ],
+    "refine": [
+      1520,
+      794
+    ],
+    "search": [
+      1520,
+      357
+    ],
+    "settings": [
+      1520,
+      979
+    ],
+    "speaker-rename": [
+      1292,
+      676
+    ],
+    "summary": [
+      920,
+      1720
+    ],
+    "summary-composer": [
+      1520,
+      1520
+    ],
+    "templates": [
+      1520,
+      824
+    ],
+    "transcript": [
+      1276,
+      1240
+    ],
+    "upload": [
+      1520,
+      1192
+    ],
+    "upload-settings": [
+      1520,
+      990
+    ],
+    "upload-summary": [
+      1520,
+      815
+    ],
+    "usage": [
+      1520,
+      902
+    ],
+    "voices": [
+      1520,
+      979
+    ]
+  },
+  "zh-TW": {
+    "account-menu": [
+      844,
+      1174
+    ],
+    "add-menu": [
+      946,
+      450
+    ],
+    "billing": [
+      1520,
+      760
+    ],
+    "export": [
+      908,
+      1674
+    ],
+    "glossaries": [
+      1520,
+      773
+    ],
+    "guide": [
+      1520,
+      721
+    ],
+    "guide-meeting": [
+      1520,
+      793
+    ],
+    "library": [
+      1520,
+      979
+    ],
+    "meeting": [
+      1520,
+      1021
+    ],
+    "meeting-menu": [
+      504,
+      516
+    ],
+    "processing": [
+      1520,
+      567
+    ],
+    "record": [
+      1520,
+      1149
+    ],
+    "refine": [
+      1520,
+      794
+    ],
+    "search": [
+      1520,
+      357
+    ],
+    "settings": [
+      1520,
+      979
+    ],
+    "speaker-rename": [
+      1292,
+      676
+    ],
+    "summary": [
+      920,
+      1720
+    ],
+    "summary-composer": [
+      1520,
+      1520
+    ],
+    "templates": [
+      1520,
+      824
+    ],
+    "transcript": [
+      1276,
+      1240
+    ],
+    "upload": [
+      1520,
+      1154
+    ],
+    "upload-settings": [
+      1520,
+      959
+    ],
+    "upload-summary": [
+      1520,
+      815
+    ],
+    "usage": [
+      1520,
+      902
+    ],
+    "voices": [
+      1520,
+      979
+    ]
+  }
+}

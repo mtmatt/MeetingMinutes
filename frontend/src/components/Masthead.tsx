@@ -1,4 +1,4 @@
-import { AudioLines, BarChart3, ChevronDown, Megaphone, Clock, Coins, FileText, Languages, Library, LogOut, Mic, Monitor, Moon, Plus, Settings, Shield, Sun, Upload, BookA } from "lucide-react";
+import { AudioLines, BarChart3, ChevronDown, CircleHelp, Megaphone, Clock, Coins, FileText, Languages, Library, LogOut, Mic, Monitor, Moon, Plus, Settings, Shield, Sun, Upload, BookA } from "lucide-react";
 import { NavLink, useNavigate } from "react-router";
 import { api } from "../api/client";
 import { useAnnouncements } from "../lib/announcements";
@@ -185,6 +185,9 @@ export function Masthead() {
                     <Shield /> {t("nav.admin")}
                   </NavLink>
                 )}
+                <NavLink className="menu-item" to="/help" onClick={close}>
+                  <CircleHelp /> {t("help.nav")}
+                </NavLink>
                 <button className="menu-item" onClick={signOut}>
                   <LogOut /> {t("nav.signOut")}
                 </button>

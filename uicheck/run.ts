@@ -188,7 +188,7 @@ async function context(browser: Browser, base: string, v: Variant, as: Screen["a
   if (as !== "anon") {
     const H = { "content-type": "application/json", "x-mm-client": "1" };
     const account = info.accounts[v.id.replace(/[^a-z0-9]/g, "")]!;
-    const username = as === "admin" ? account.admin : account.member;
+    const username = account[as];
     const login = await ctx.request.post(base + "/api/auth/login", { headers: H, data: { username, password: info.password } });
     if (!login.ok()) throw new Error(`sign-in as ${username} failed: ${login.status()}`);
     await ctx.request.patch(base + "/api/me", { headers: H, data: { newUi: v.ui === "new", theme: v.theme, locale: v.locale } });

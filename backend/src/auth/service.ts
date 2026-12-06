@@ -93,6 +93,27 @@ export async function setPassword(userId: string, password: string) {
   })();
 }
 
+/** The steps of the first-use guide, in order. */
+export const GUIDE_STEPS = ["plan", "add", "transcript", "summary", "export"] as const;
+export type GuideStep = (typeof GUIDE_STEPS)[number];
+export interface GuideState {
+  /** Finished or closed: it is not shown. */
+  done: boolean;
+  /** Steps the person has gone past themselves (the others are told from what their account holds). */
+  seen: GuideStep[];
+}
+
+/** What users.guide holds, with anything unknown dropped; not begun when empty or unreadable. */
+export function guideState(stored: string | null): GuideState {
+  try {
+    const v = JSON.parse(stored ?? "null") as { done?: unknown; seen?: unknown } | null;
+    const seen = Array.isArray(v?.seen) ? GUIDE_STEPS.filter((s) => (v!.seen as unknown[]).includes(s)) : [];
+    return { done: v?.done === true, seen };
+  } catch {
+    return { done: false, seen: [] };
+  }
+}
+
 export function publicUser(u: UserRow) {
   return {
     id: u.id,
@@ -106,6 +127,8 @@ export function publicUser(u: UserRow) {
     newUi: !!u.new_ui,
     /** How long they keep recordings after transcription (7 or 30 days); null: as long as the site does. */
     mediaRetentionDays: u.media_retention_days ?? null,
+    /** The first-use guide: whether it is over, and the steps the person went past. */
+    guide: guideState(u.guide),
     email: u.email,
     emailVerified: !!u.email_verified_at,
     /** "prepaid": transcription and summaries are paid for with points (credits, in thousandths); "exempt": free. */

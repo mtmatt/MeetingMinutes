@@ -14,12 +14,14 @@ import "./styles/usage.css";
 import "./styles/announcements.css";
 import "./styles/slides.css";
 import "./styles/perf.css";
+import "./styles/guide.css";
 import "./styles/next/base.css";
 import "./styles/next/library.css";
 import "./styles/next/meeting.css";
 import "./styles/next/account.css";
 import "./styles/next/admin.css";
 import "./styles/next/public.css";
+import "./styles/help.css";
 import "./lib/theme";
 import "./lib/newUi";
 

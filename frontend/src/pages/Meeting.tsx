@@ -437,7 +437,7 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
             {ready && (
               <Menu
                 trigger={({ toggle }) => (
-                  <button className="btn btn-sm" onClick={toggle}>
+                  <button className="btn btn-sm" onClick={toggle} data-guide="export">
                     <Download /> {t("meeting.export")}
                   </button>
                 )}
@@ -632,7 +632,7 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
             <button role="tab" aria-selected={tab === "transcript"} onClick={() => setTab("transcript")}>
               {t("meeting.transcript")}
             </button>
-            <button role="tab" aria-selected={tab === "summary"} onClick={() => setTab("summary")}>
+            <button role="tab" aria-selected={tab === "summary"} onClick={() => setTab("summary")} data-guide="summary">
               {t("meeting.summary")}
               {meeting.summaries.length > 0 && <span className="count">{meeting.summaries.length}</span>}
             </button>

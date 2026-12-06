@@ -573,7 +573,7 @@ export function SummaryPanel({ meeting, selection }: { meeting: MeetingDetail; s
         </span>
         <h3>{t("summary.none")}</h3>
         <p>{t("summary.noneBody", { engine: engine.name })}</p>
-        <button className="btn btn-primary" onClick={() => setComposer(null)}>
+        <button className="btn btn-primary" onClick={() => setComposer(null)} data-guide="summary">
           <Sparkles /> {t("summary.generate")}
         </button>
       </div>

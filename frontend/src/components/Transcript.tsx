@@ -494,7 +494,7 @@ function SpeakerLegend({ meeting, turns, onScroll }: { meeting: MeetingDetail; t
 
   if (!meeting.speakers.length) return null;
   return (
-    <div className="legend">
+    <div className="legend" data-guide="transcript">
       <div className="legend-head">
         <span className="smallcaps">
           <Users style={{ width: 12, height: 12, display: "inline", verticalAlign: "-1px" }} /> {t("meeting.speakingTime")}

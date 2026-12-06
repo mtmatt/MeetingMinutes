@@ -9,11 +9,23 @@ import { en } from "../frontend/src/i18n/en";
 import { zhTW } from "../frontend/src/i18n/zh-TW";
 import type { Variant } from "./run";
 
+interface Meetings {
+  ready: string;
+  processing: string;
+  failed: string;
+  deleted: string;
+  silent: string;
+}
 export interface Account {
   member: string;
   admin: string;
+  /** In the first-use guide: has a plan, no recording yet. */
+  newcomer: string;
+  /** In the first-use guide: the same recordings as the member, none opened yet. */
+  learner: string;
   resetToken: string;
-  meetings: { ready: string; processing: string; failed: string; deleted: string; silent: string };
+  meetings: Meetings;
+  learnerMeetings: Meetings;
 }
 export interface ServerInfo {
   port: number;
@@ -23,7 +35,7 @@ export interface ServerInfo {
 }
 export interface Screen {
   id: string;
-  as: "anon" | "member" | "admin";
+  as: "anon" | "member" | "admin" | "newcomer" | "learner";
   path: (info: ServerInfo, a: Account) => string;
   /** Wait for this before checking. */
   ready?: string;
@@ -61,6 +73,7 @@ export const SCREENS: Screen[] = [
   { id: "invite-invalid", as: "anon", path: () => "/invite/not-a-real-link-0000000000000000", expectStatus: [404] },
   { id: "verify-email-invalid", as: "anon", path: () => "/verify-email/not-a-real-link-0000000000000000", expectStatus: [404] },
   { id: "pricing", as: "anon", path: () => "/pricing" },
+  { id: "help", as: "anon", path: () => "/help", ready: ".help-body h2" },
   { id: "terms", as: "anon", path: () => "/terms" },
   { id: "not-found", as: "anon", path: () => "/no-such-page" },
 
@@ -141,6 +154,24 @@ export const SCREENS: Screen[] = [
     act: async (page) => {
       await page.locator("header .menu-anchor button").last().click();
       await page.locator("[role=menu]").waitFor();
+    },
+  },
+
+  // ------------------------------------------------------------- the first-use guide
+  { id: "guide-library", as: "newcomer", path: () => "/", ready: ".guide-card" },
+  { id: "guide-upload", as: "newcomer", path: () => "/new", ready: ".guide-strip" },
+  { id: "guide-library-transcript", as: "learner", path: () => "/", ready: ".guide-card" },
+  { id: "guide-meeting", as: "learner", path: (_, a) => `/m/${a.learnerMeetings.ready}`, ready: ".guide-strip" },
+  { id: "guide-meeting-waiting", as: "learner", path: (_, a) => `/m/${a.learnerMeetings.processing}`, ready: ".guide-strip" },
+  { id: "help-signed-in", as: "member", path: () => "/help", ready: ".help-body h2" },
+  {
+    id: "help-picture",
+    as: "member",
+    path: () => "/help",
+    ready: ".help-body h2",
+    act: async (page) => {
+      await page.locator(".help-shot button").first().click();
+      await page.locator("[role=dialog] img").waitFor();
     },
   },
 

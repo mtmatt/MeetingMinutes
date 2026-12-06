@@ -51,6 +51,13 @@ const { slidesDir } = await import("../backend/src/services/slides");
 const { newId, shortId } = await import("../backend/src/lib/util");
 const { saveTerms } = await import("../backend/src/services/terms");
 
+/**
+ * UICHECK_SAMPLE=tidy: the same data without what is there to stress the layout (a very long
+ * title and name, a maintenance notice on every page), for the pictures in the help page
+ * (uicheck/helpshots.ts).
+ */
+const tidy = process.env.UICHECK_SAMPLE === "tidy";
+
 seedBuiltinTemplates();
 const app = createApp();
 export const PASSWORD = "uicheck password 1";
@@ -78,7 +85,7 @@ saveTerms(
   `# 服務方案購買條款\n\n1. 方案於期間內提供語音轉錄與摘要服務，依管理員設定的費率使用方案額度。\n2. 方案期間結束時，未使用的額度不保留；方案不得轉讓或兌換現金。\n3. 付款由綠界科技處理，本站不會取得您的信用卡資料。\n`,
   admin0.id,
 );
-createAnnouncement(
+if (!tidy) createAnnouncement(
   {
     title: "系統維護通知：12 月 3 日 22:00–23:00 暫停轉錄服務",
     body: "維護期間仍可瀏覽與匯出既有的會議紀錄。",
@@ -155,7 +162,9 @@ const LINES = [
   "會，摘要模型會挑跟內容有關的截圖，逐字稿則是全部都放。",
   "好，那最後確認一下分工：美玲負責更新部署文件，志豪負責壓力測試。",
 ];
-const SPEAKERS = ["王小明", "陳美玲", "林志豪", "Alexandra Konstantinopoulou（外部顧問）"];
+const SPEAKERS = ["王小明", "陳美玲", "林志豪", tidy ? "張雅婷" : "Alexandra Konstantinopoulou（外部顧問）"];
+/** Who says each of LINES when the sample is tidy: the chair opens, the others answer in turn. */
+const TIDY_TURNS = [1, 0, 2, 3, 1, 2, 0, 1];
 
 function summaryText(slideIds: string[]): string {
   const pic = slideIds[1] ? `\n\n![第二張投影片：時程與里程碑](slide:${slideIds[1]})\n` : "";
@@ -230,7 +239,8 @@ function seedAccount(owner: string): Seeded {
   const ready = meeting(owner, { title: "產品週會：上線時程、預算與客戶回饋", status: "ready", daysAgo: 0 });
   SPEAKERS.forEach((n, j) => insertSpeaker.run({ m: ready, k: `SPEAKER_0${j}`, n, c: j }));
   for (let i = 0; i < 24; i++) {
-    insertSegment.run({ m: ready, i, s: i * 7, e: i * 7 + 6, sp: `SPEAKER_0${(i >> 1) % 4}`, text: LINES[i % LINES.length]! });
+    const who = tidy ? TIDY_TURNS[i % TIDY_TURNS.length]! : (i >> 1) % 4;
+    insertSegment.run({ m: ready, i, s: i * 7, e: i * 7 + 6, sp: `SPEAKER_0${who}`, text: LINES[i % LINES.length]! });
   }
   // An AI correction: three sentences changed, their text before it kept.
   for (const [i, before] of [[1, "上週主要完成了等入流程的改版，另外修了三個和上傳有關的問題。"], [4, "預算的部分維持原案，不過雲端 GPU 的費用要另外列成鳳嫌項目。"], [6, "會，摘要模型會挑跟內容有關的節圖，逐字稿則是全部都放。"]] as const) {
@@ -262,7 +272,7 @@ function seedAccount(owner: string): Seeded {
     daysAgo: 2,
   });
   const deleted = meeting(owner, {
-    title: "一場標題非常非常長的會議，用來確認標題在窄螢幕上換行時不會把旁邊的按鈕擠出畫面之外",
+    title: tidy ? "十月份客戶訪談" : "一場標題非常非常長的會議，用來確認標題在窄螢幕上換行時不會把旁邊的按鈕擠出畫面之外",
     status: "ready",
     deleted: true,
     daysAgo: 40,
@@ -293,8 +303,13 @@ function seedAccount(owner: string): Seeded {
   return { ready, processing, failed, deleted, silent };
 }
 
-/** One member and one administrator per variant: settings such as the theme belong to the account. */
-const accounts: Record<string, { member: string; admin: string; meetings: Seeded; resetToken: string }> = {};
+/**
+ * Per variant (settings such as the theme belong to the account): a member and an administrator
+ * who know the site, and two people in the first-use guide: a newcomer who has a plan and no
+ * recording yet, and a learner whose first recordings are transcribed.
+ */
+const accounts: Record<string, { member: string; admin: string; newcomer: string; learner: string; meetings: Seeded; learnerMeetings: Seeded; resetToken: string }> = {};
+const GUIDE_OVER = '{"done":true,"seen":[]}';
 const variants: string[] = JSON.parse(process.env.UICHECK_VARIANTS ?? '["v"]');
 for (const v of variants) {
   const member = insertUser({ username: `member-${v}`, displayName: "陳美玲", passwordHash: hash, role: "member" });
@@ -309,8 +324,14 @@ for (const v of variants) {
   const adminUser = insertUser({ username: `admin-${v}`, displayName: "系統管理員", passwordHash: hash, role: "admin" });
   const meetings = seedAccount(member.id);
   seedAccount(adminUser.id);
+  db.query("UPDATE users SET guide = $g WHERE id IN ($a, $b)").run({ g: GUIDE_OVER, a: member.id, b: adminUser.id });
+  const newcomer = insertUser({ username: `newcomer-${v}`, displayName: "林志豪", passwordHash: hash, role: "member" });
+  db.query("UPDATE users SET billing = 'prepaid', email = $e, email_verified_at = $t WHERE id = $id").run({ id: newcomer.id, e: `newcomer-${v}@example.com`, t: T });
+  addCredits(newcomer.id, 120_000, { kind: "purchase", note: "NT$300", grant: { expiresAt: T + 90 * DAY, name: "標準方案" } });
+  const learner = insertUser({ username: `learner-${v}`, displayName: "張雅婷", passwordHash: hash, role: "member" });
+  const learnerMeetings = seedAccount(learner.id);
   const { token } = createInvite({ kind: "reset", role: "member", targetUserId: member.id, createdBy: adminUser.id, ttlHours: 24 });
-  accounts[v] = { member: `member-${v}`, admin: `admin-${v}`, meetings, resetToken: token };
+  accounts[v] = { member: `member-${v}`, admin: `admin-${v}`, newcomer: `newcomer-${v}`, learner: `learner-${v}`, meetings, learnerMeetings, resetToken: token };
 }
 const { token: inviteToken } = createInvite({ kind: "invite", role: "member", note: null, createdBy: admin0.id, ttlHours: 72, maxUses: 5 });
 
