@@ -380,11 +380,14 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
   transition: transform var(--dur) var(--ease-out);
 }
-.switch input:checked + .switch-track {
+/* On: a checkbox's own state, or that of a menu item which is the switch. */
+.switch input:checked + .switch-track,
+.menu-item-switch[aria-checked="true"] .switch-track {
   background: var(--accent);
   border-color: var(--accent);
 }
-.switch input:checked + .switch-track::after {
+.switch input:checked + .switch-track::after,
+.menu-item-switch[aria-checked="true"] .switch-track::after {
   transform: translateX(16px);
 }
 .switch input:focus-visible + .switch-track {
@@ -633,6 +636,20 @@
 /* A switch among the items: its note wraps at a set width, so the menu is as wide whatever the note says. */
 .menu-item-switch .menu-item-desc {
   max-width: 300px;
+}
+/* Its state, at the end: the track shows on or off at a glance, the word beside it says which.
+   The word is given room for the longer of "On" and "Off", so the menu is as wide with either.
+   Named by both classes, to come before the rules for a rich item's other spans in either interface. */
+.menu-item.menu-item-switch .menu-switch {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+  flex: none;
+}
+.menu-switch .switch-state {
+  min-width: 2em;
+  text-align: right;
 }
 /* A line of explanation under a menu label. */
 .menu-note {

@@ -555,6 +555,15 @@ bun run helpshots --only summary             # those whose name contains "summar
 
 They are written to `frontend/public/help-shots/`, which is kept in the repository; take them again after a change to the pages they show, and look at them. `uicheck/helpshots.ts` lists them.
 
+A short screen video is made the same way: `uicheck/helpvideo.ts` uses the app as a person would (pointer, clicks, a camera that moves in on the control being used, captions) to show how to leave the speakers out of a meeting's exports, once in each language. It needs `ffmpeg`.
+
+```bash
+bun run build && bun run helpvideo          # both languages
+bun run helpvideo --lang zh-TW --out some/folder
+```
+
+It writes `uicheck/videos/<language>/export-speakers.mp4` (1920 × 1080, 37 seconds, no sound), which is not kept in the repository; the help page does not show the video. The steps and the captions are in the script; watch the result after changing either. If the story stops part way (a button it clicks was renamed), what was filmed so far and a picture of the page are left beside where the video would have been, named `-stopped`.
+
 ## Announcements
 
 **Admin → Announcements** publishes notices to the people using the site: maintenance times, new features, price changes. Each has a title and a Markdown text (with a preview), an importance (normal, notice, urgent: blue, amber, red), who it is for (everyone signed in; everyone, which also shows it on the sign-in page; prepaid or free accounts; administrators only), and optionally a start and an end, so it can be scheduled ahead and expire on its own.
