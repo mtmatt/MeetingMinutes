@@ -11,20 +11,14 @@
  * exists. Run it again after a change to the pages shown, and look at the
  * result: a picture is only right if a person has looked at it.
  */
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { en } from "../frontend/src/i18n/en";
-import { zhTW } from "../frontend/src/i18n/zh-TW";
+import { LOCALES, ROOT, accountKey, makeSlides, startServer, text, type Locale } from "./sample";
 import type { Account, ServerInfo } from "./screens";
 
-const ROOT = resolve(import.meta.dir, "..");
 const OUT = join(ROOT, "frontend", "public", "help-shots");
 const SIZES = join(ROOT, "frontend", "src", "help", "shots.json");
-const LOCALES = ["zh-TW", "en"] as const;
-type Locale = (typeof LOCALES)[number];
 /** Pictures are taken at twice the size they are shown, and no wider than this (the reading column, twice). */
 const MAX_WIDTH = 1520;
 
@@ -46,13 +40,6 @@ interface Shot {
   /** Taken out of the picture: the player fixed to the foot of the window, when it would lie over what is shown. */
   hide?: string[];
 }
-
-const text = (locale: Locale) => (key: string) => {
-  const dict = (locale === "en" ? en : zhTW) as unknown as Record<string, unknown>;
-  const v = key.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], dict);
-  if (typeof v !== "string") throw new Error(`no translation ${key}`);
-  return v;
-};
 
 const meeting = (a: Account) => `/m/${a.meetings.ready}`;
 /** The meeting page's player, fixed to the foot of the window. */
@@ -228,58 +215,6 @@ if (!existsSync(join(ROOT, "frontend", "dist", "index.html"))) {
   process.exit(2);
 }
 
-// ------------------------------------------------------------------ the sample site
-
-/** Three slide pictures, drawn in the browser, for the meetings' slides. */
-async function makeSlides(browser: Browser): Promise<string> {
-  const dir = mkdtempSync(join(tmpdir(), "mm-helpshots-slides-"));
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-  const slides = [
-    ["#1b3a6b", "#fff", "產品週會", "2026 年 11 月 · 第 48 週"],
-    ["#f4f1ea", "#1b1b1b", "時程與里程碑", "整合測試 12/3 · 上線 12/10 · 回顧 12/17"],
-    ["#0f5132", "#fff", "預算與風險", "雲端 GPU 費用另列 · 手機播放器版面"],
-  ];
-  for (const [i, [bg, fg, title, sub]] of slides.entries()) {
-    await page.setContent(
-      `<body style="margin:0;width:1280px;height:720px;background:${bg};color:${fg};font-family:sans-serif;display:grid;place-content:center;text-align:center">
-       <h1 style="font-size:88px;margin:0">${title}</h1><p style="font-size:36px;opacity:.8">${sub}</p></body>`,
-    );
-    await page.screenshot({ path: join(dir, `slide-${i}.jpg`), type: "jpeg", quality: 70 });
-  }
-  await page.close();
-  return dir;
-}
-
-async function startServer(slides: string): Promise<{ info: ServerInfo; stop: () => void }> {
-  const port = 9200 + Math.floor(Math.random() * 400);
-  const child = spawn("bun", [join(import.meta.dir, "server.ts"), String(port), slides], {
-    cwd: ROOT,
-    env: { ...process.env, UICHECK_SAMPLE: "tidy", UICHECK_VARIANTS: JSON.stringify(LOCALES.map((l) => l.toLowerCase().replace(/[^a-z]/g, ""))) },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const info = await new Promise<ServerInfo>((ok, fail) => {
-    let buf = "";
-    // Only while it starts: a server that never says it is ready is stopped, not left behind.
-    const late = setTimeout(() => {
-      child.kill();
-      fail(new Error("the sample server did not start within 60 s"));
-    }, 60_000);
-    child.stdout.on("data", (d: Buffer) => {
-      buf += d.toString();
-      const line = buf.split("\n").find((l) => l.startsWith('{"ready"'));
-      if (!line) return;
-      clearTimeout(late);
-      ok(JSON.parse(line) as ServerInfo);
-    });
-    child.on("exit", (code) => {
-      clearTimeout(late);
-      fail(new Error(`the sample server stopped (${code})`));
-    });
-  });
-  child.stdout.on("data", () => {});
-  return { info, stop: () => child.kill() };
-}
-
 // ------------------------------------------------------------------ pictures
 
 const STILL = `*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important;
@@ -323,7 +258,7 @@ async function take(browser: Browser, encoder: Page, base: string, info: ServerI
         document.head.appendChild(s);
       });
     }, STILL);
-    const account = info.accounts[locale.toLowerCase().replace(/[^a-z]/g, "")]!;
+    const account = info.accounts[accountKey(locale)]!;
     const H = { "content-type": "application/json", "x-mm-client": "1" };
     const login = await ctx.request.post(base + "/api/auth/login", { headers: H, data: { username: account[shot.as ?? "member"], password: info.password } });
     if (!login.ok()) throw new Error(`sign-in failed: ${login.status()}`);
@@ -371,7 +306,7 @@ async function take(browser: Browser, encoder: Page, base: string, info: ServerI
 // ------------------------------------------------------------------ run
 
 const browser = await chromium.launch();
-const slides = await makeSlides(browser);
+const slides = await makeSlides(browser, "helpshots");
 const server = await startServer(slides).catch(async (err) => {
   await browser.close();
   rmSync(slides, { recursive: true, force: true });

@@ -18,7 +18,8 @@
     "loadtest": "bun run --cwd backend src/loadtest.ts",
     "worker": "scripts/worker.sh",
     "uicheck": "bun uicheck/run.ts",
-    "helpshots": "bun uicheck/helpshots.ts"
+    "helpshots": "bun uicheck/helpshots.ts",
+    "helpvideo": "bun uicheck/helpvideo.ts"
   },
   "devDependencies": {
     "axe-core": "4.14.1",

@@ -476,7 +476,10 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
                         <span className="menu-item-title">{t("meeting.exportSpeakers")}</span>
                         <span className="menu-item-desc">{t("meeting.exportSpeakersNote")}</span>
                       </span>
-                      <span className={`end switch-state ${speakerNames ? "on" : ""}`}>{speakerNames ? t("common.on") : t("common.off")}</span>
+                      <span className="end menu-switch">
+                        <span className={`switch-state ${speakerNames ? "on" : ""}`}>{speakerNames ? t("common.on") : t("common.off")}</span>
+                        <span className="switch-track" aria-hidden="true" />
+                      </span>
                     </button>
                     <div className="menu-sep" />
                     {exportable && (
