@@ -16,6 +16,8 @@ export interface UserRow {
   media_retention_days: number | null;
   /** The first-use guide, as JSON: {"done": boolean, "seen": [step ids]}; null: not begun. */
   guide: string | null;
+  /** Their last choice of whether exports say who spoke: what the next recording they add starts with. */
+  export_speakers: number;
   created_at: number;
   updated_at: number;
   last_login_at: number | null;
@@ -55,6 +57,13 @@ export interface TranscribeOptions {
   script: "zh-TW" | "zh-CN" | "none";
   /** Correct the transcript with a hosted model from the meeting's topic once it is transcribed. */
   refine: boolean;
+  /**
+   * Files exported from the meeting say who spoke. Chosen when the recording is added and
+   * changeable afterwards (the Export menu); nothing to do with transcribing, but it is one
+   * of a recording's settings, so presets carry it too. Absent: not said (a preset or a
+   * request from before the setting); a meeting without it names its speakers.
+   */
+  exportSpeakers?: boolean;
 }
 
 export type OutputLanguage = "zh-TW" | "en" | "auto";

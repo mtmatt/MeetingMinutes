@@ -24,6 +24,7 @@ import {
   mediaTypeFor,
   meetingDetail,
   meetingDir,
+  meetingOptions,
   meetingSummary,
   MAX_PENDING_UPLOADS,
   originalPath,
@@ -53,7 +54,16 @@ export const optionsSchema = z.object({
   script: z.enum(["zh-TW", "zh-CN", "none"]).default("zh-TW"),
   // Correct the transcript from the meeting's topic once it is transcribed (when the site offers it).
   refine: z.boolean().default(false),
+  // Files exported from the meeting say who spoke. No default: left out, nothing is said of it
+  // (a preset keeps none; a new recording takes the person's last choice; a re-transcription
+  // keeps the meeting's).
+  exportSpeakers: z.boolean().optional(),
 });
+
+/** The person's last choice of whether exports say who spoke: the next recording they add starts with it. */
+function rememberExportSpeakers(userId: string, on: boolean) {
+  db.query("UPDATE users SET export_speakers = $v WHERE id = $id AND export_speakers != $v").run({ id: userId, v: on ? 1 : 0 });
+}
 
 export const summaryRequestSchema = z.object({
   templateId: z.string().max(64).nullable().default(null),
@@ -156,7 +166,9 @@ meetingRoutes.post("/", async (c) => {
     httpError(415, `Unsupported file type ".${ext}". Upload an audio or video file.`, "unsupported_type");
   }
   if (input.summary) validateTemplate(user.id, input.summary.templateId);
-  const opts: TranscribeOptions = input.options;
+  // Said with the recording, it is also the person's choice for next time; not said (an older
+  // page, a script), the recording takes that choice and leaves it as it is.
+  const opts: TranscribeOptions = { ...input.options, exportSpeakers: input.options.exportSpeakers ?? !!user.export_speakers };
   if (opts.minSpeakers && opts.maxSpeakers && opts.minSpeakers > opts.maxSpeakers) {
     httpError(422, "Minimum speakers cannot exceed maximum speakers.", "invalid_input");
   }
@@ -188,6 +200,7 @@ meetingRoutes.post("/", async (c) => {
     t,
   });
   ensureMeetingDir(id);
+  if (input.options.exportSpeakers !== undefined) rememberExportSpeakers(user.id, input.options.exportSpeakers);
   const m = getOwnedMeeting(id, user.id)!;
   touchMeeting(m);
   return c.json({ meeting: meetingSummary(m), chunkSize: config.uploadChunkBytes }, 201);
@@ -369,8 +382,18 @@ meetingRoutes.patch("/:id", async (c) => {
     z.object({
       title: z.string().trim().min(1).max(200).optional(),
       occurredAt: z.number().int().positive().nullable().optional(),
+      // Whether files exported from this meeting say who spoke (the Export menu's switch).
+      exportSpeakers: z.boolean().optional(),
     }),
   );
+  if (input.exportSpeakers !== undefined) {
+    // Only this one setting, in place: the others are whatever they are by now (a re-transcription may have just changed them).
+    db.query("UPDATE meetings SET options = json_set(options, '$.exportSpeakers', json($v)) WHERE id = $id").run({
+      id: m.id,
+      v: input.exportSpeakers ? "true" : "false",
+    });
+    rememberExportSpeakers(c.get("user").id, input.exportSpeakers);
+  }
   db.query(
     `UPDATE meetings SET title = COALESCE($title, title),
        occurred_at = CASE WHEN $setOcc THEN $occ ELSE occurred_at END, updated_at = $t WHERE id = $id`,
@@ -404,7 +427,9 @@ meetingRoutes.post("/:id/retranscribe", async (c) => {
   // Transcribing again runs again, so it is paid for again; the length is known from the first time.
   const hold = requireTranscriptionCredits(c.get("user"), m.duration_sec ?? m.declared_sec, m.id);
   if (input.options) {
-    db.query("UPDATE meetings SET options = $o WHERE id = $id").run({ id: m.id, o: JSON.stringify(input.options) });
+    // Whether exports name the speakers is not a matter of transcribing: unless said, it stays.
+    const options: TranscribeOptions = { ...input.options, exportSpeakers: input.options.exportSpeakers ?? meetingOptions(m).exportSpeakers };
+    db.query("UPDATE meetings SET options = $o WHERE id = $id").run({ id: m.id, o: JSON.stringify(options) });
   }
   // Re-separating speakers relabels them: SPEAKER_00 may then be someone else,
   // so names given to the old labels must not carry over.
@@ -614,6 +639,12 @@ function srtTime(sec: number, sep: "," | ".") {
 meetingRoutes.get("/:id/export", (c) => {
   const m = owned(c, c.req.param("id"));
   const format = c.req.query("format") ?? "txt";
+  // Whether the files say who spoke (the lines, and the JSON's list of speakers) is the meeting's
+  // own setting; speakers=0 or 1 asks for one or the other. Anything else is refused, so a
+  // mistyped value cannot give names unasked.
+  const speakersParam = c.req.query("speakers");
+  if (speakersParam !== undefined && speakersParam !== "0" && speakersParam !== "1") httpError(400, "speakers must be 0 or 1.", "bad_request");
+  const withNames = speakersParam !== undefined ? speakersParam === "1" : meetingOptions(m).exportSpeakers;
   const segments = db
     .query<SegmentRow, { m: string }>("SELECT * FROM segments WHERE meeting_id = $m ORDER BY idx")
     .all({ m: m.id });
@@ -621,17 +652,23 @@ meetingRoutes.get("/:id/export", (c) => {
     .query<SpeakerRow, { m: string }>("SELECT * FROM speakers WHERE meeting_id = $m")
     .all({ m: m.id });
   const names = new Map(speakers.map((s) => [s.key, s.name]));
-  const label = (s: SegmentRow) => (s.speaker ? names.get(s.speaker) ?? s.speaker : null);
+  const label = (s: SegmentRow) => (withNames && s.speaker ? names.get(s.speaker) ?? s.speaker : null);
   const safeTitle = m.title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim() || "meeting";
   let content: string;
   let mime = "text/plain; charset=utf-8";
   let ext = format;
   switch (format) {
     case "txt":
-      content = renderTranscript(segments, names) + "\n";
+      content = renderTranscript(segments, names, withNames) + "\n";
       break;
     case "md":
-      content = `# ${m.title}\n\n` + renderTranscript(segments, names).split("\n").map((l) => l.replace(/^\[(.+?)\] ([^:]+): /, "**[$1] $2:** ")).join("\n\n") + "\n";
+      content =
+        `# ${m.title}\n\n` +
+        renderTranscript(segments, names, withNames)
+          .split("\n")
+          .map((l) => (withNames ? l.replace(/^\[(.+?)\] ([^:]+): /, "**[$1] $2:** ") : l.replace(/^\[(.+?)\] /, "**[$1]** ")))
+          .join("\n\n") +
+        "\n";
       mime = "text/markdown; charset=utf-8";
       break;
     case "srt":
@@ -653,7 +690,7 @@ meetingRoutes.get("/:id/export", (c) => {
           title: m.title,
           durationSec: m.duration_sec,
           language: m.language,
-          speakers: speakers.map((s) => ({ key: s.key, name: s.name })),
+          speakers: withNames ? speakers.map((s) => ({ key: s.key, name: s.name })) : [],
           segments: segments.map((s) => ({
             start: s.start_sec,
             end: s.end_sec,

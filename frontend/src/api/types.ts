@@ -16,6 +16,8 @@ export interface User {
   mediaRetentionDays?: 7 | 30 | null;
   /** The first-use guide: whether it is over, and the steps the person went past (absent from older servers). */
   guide?: GuideState;
+  /** Their last choice of whether exports say who spoke; the next recording they add starts with it (absent from older servers: yes). */
+  exportSpeakers?: boolean;
   email: string | null;
   emailVerified: boolean;
   /** "prepaid": transcription and summaries are paid for with points; "exempt": free. */
@@ -50,6 +52,11 @@ export interface TranscribeOptions {
   script: Script;
   /** Correct the transcript with a hosted model from the meeting's topic once it is transcribed. */
   refine?: boolean;
+  /**
+   * Files exported from the meeting say who spoke: chosen when the recording is added, changeable
+   * from the Export menu. Absent (older servers and presets) means they do.
+   */
+  exportSpeakers?: boolean;
 }
 
 /** Correcting transcripts with a hosted model: whether the site offers it, and where the transcript then goes. */

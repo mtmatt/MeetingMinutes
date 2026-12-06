@@ -42,7 +42,7 @@ Planned changes, including where transcription will run, are in [docs/ROADMAP.md
   - talk-time per speaker;
   - search inside the transcript;
   - optional video pane.
-- **Exports**: TXT, Markdown, SRT, WebVTT, JSON, the original media, and summaries as `.md` or straight into **Google Docs** (see [Exporting to Google Docs](#exporting-to-google-docs)).
+- **Exports**: TXT, Markdown, SRT, WebVTT, JSON, the original media, and summaries as `.md` or straight into **Google Docs** (see [Exporting to Google Docs](#exporting-to-google-docs)). Whether exported files say who spoke is a setting of each recording: **Name the speakers in exports** (匯出時標示發言者) under the transcription settings when adding it, kept in presets, and changeable afterwards with the switch at the top of the Export menu. The account remembers the person's last choice, so the next recording they add, on any device, starts with it. Turned off, it leaves out who spoke: the transcript in every format keeps its times only, and the meeting details at the head of a summary file do not list the speakers. A summary's own text is the model's and is not rewritten. The transcript files (`/api/meetings/:id/export`) follow the meeting's setting; `?speakers=0` or `1` asks for one or the other, and any other value is refused.
 - **Templates**: six built-ins (minutes, action items, executive brief, detailed notes, decision log, lecture notes) plus your own.
 - **Accounts**:
   - first-run admin setup protected by a one-time token;

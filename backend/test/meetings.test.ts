@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../src/config";
+import { db } from "../src/db";
 import { Client, adminClient, memberClient, waitFor, worker } from "./helpers";
 
 const CHUNK = 1024 * 1024;
@@ -157,6 +158,48 @@ describe("meeting lifecycle", () => {
     expect(prompt).toContain("繁體中文");
   });
 
+  test("whether exports say who spoke is chosen with the recording, and the account remembers it", async () => {
+    const c = await memberClient("export-speakers-person");
+    const me = async () => ((await (await c.get("/api/auth/state")).json()) as any).user.exportSpeakers;
+    expect(await me()).toBe(true);
+
+    // Added with names off: the meeting keeps it, and so does the account, for the next one.
+    const id = await createAndUpload(c, new Uint8Array(5000), { options: { exportSpeakers: false } });
+    const job = await claimFor(id);
+    // The worker is handed the recording's settings whole; this one is not for it, and does no harm.
+    expect(job.options.language).toBe("auto");
+    await worker.call(`/jobs/${job.jobId}/complete`, { workerId: "gpu0", result: RESULT });
+    const meeting = ((await (await c.get(`/api/meetings/${id}`)).json()) as any).meeting;
+    expect(meeting.options.exportSpeakers).toBe(false);
+    expect(await me()).toBe(false);
+    const plain = await (await c.get(`/api/meetings/${id}/export?format=txt`)).text();
+    expect(plain).not.toContain("Speaker 1");
+    expect(await (await c.get(`/api/meetings/${id}/export?format=txt&speakers=1`)).text()).toContain("Speaker 1: ");
+
+    // Transcribing again keeps the choice, with the settings it had or with ones that do not say (an older page).
+    expect((await c.post(`/api/meetings/${id}/retranscribe`, { options: meeting.options })).status).toBe(200);
+    expect(((await (await c.get(`/api/meetings/${id}`)).json()) as any).meeting.options.exportSpeakers).toBe(false);
+    const job2 = await claimFor(id);
+    await worker.call(`/jobs/${job2.jobId}/complete`, { workerId: "gpu0", result: RESULT });
+    expect((await c.post(`/api/meetings/${id}/retranscribe`, { options: { language: "Chinese" } })).status).toBe(200);
+    const again = ((await (await c.get(`/api/meetings/${id}`)).json()) as any).meeting.options;
+    expect([again.language, again.exportSpeakers]).toEqual(["Chinese", false]);
+
+    // A recording added without saying (an older page, a script) takes the account's choice and leaves it alone.
+    const quiet = await createAndUpload(c, new Uint8Array(5000));
+    expect(((await (await c.get(`/api/meetings/${quiet}`)).json()) as any).meeting.options.exportSpeakers).toBe(false);
+    expect(await me()).toBe(false);
+
+    // A recording from before the setting existed names its speakers.
+    db.query("UPDATE meetings SET options = '{\"language\":\"auto\"}' WHERE id = $id").run({ id });
+    expect(((await (await c.get(`/api/meetings/${id}`)).json()) as any).meeting.options.exportSpeakers).toBe(true);
+
+    // The next one added with names on moves the account's choice back.
+    await createAndUpload(c, new Uint8Array(5000), { options: { exportSpeakers: true } });
+    expect(await me()).toBe(true);
+    expect((await c.post("/api/meetings", { title: "x", file: { name: "a.m4a", size: 10, type: "audio/mp4" }, options: { exportSpeakers: "no" } })).status).toBe(422);
+  });
+
   test("speaker rename, segment edit, exports and range requests", async () => {
     const c = await adminClient();
     const id = await createAndUpload(c, new Uint8Array(5000));
@@ -174,8 +217,55 @@ describe("meeting lifecycle", () => {
     expect(srt).toContain("00:00:00,500 --> 00:00:04,200\n王小明: 大家好。");
     const vtt = await (await c.get(`/api/meetings/${id}/export?format=vtt`)).text();
     expect(vtt.startsWith("WEBVTT")).toBe(true);
+    expect(vtt).toContain("00:00:00.500 --> 00:00:04.200\n<v 王小明>大家好。");
     const json = (await (await c.get(`/api/meetings/${id}/export?format=json`)).json()) as any;
     expect(json.segments[0].speaker).toBe("王小明");
+    expect(json.speakers.map((s: any) => s.name)).toContain("王小明");
+    const txt = await (await c.get(`/api/meetings/${id}/export?format=txt`)).text();
+    expect(txt).toContain("[00:00:00] 王小明: 大家好。");
+    const md = await (await c.get(`/api/meetings/${id}/export?format=md`)).text();
+    expect(md).toContain("**[00:00:00] 王小明:** 大家好。");
+
+    // speakers=0: the same files without who spoke; a change of speaker still starts a new line.
+    const bare = async (format: string) => (await c.get(`/api/meetings/${id}/export?format=${format}&speakers=0`)).text();
+    for (const format of ["txt", "md", "srt", "vtt", "json"]) {
+      const text = await bare(format);
+      expect(text).not.toContain("王小明");
+      expect(text).not.toContain("Speaker 2");
+      expect(text).toContain("大家好。");
+    }
+    expect(await bare("txt")).toContain("[00:00:00] 大家好。");
+    expect((await bare("txt")).trim().split("\n").length).toBe(txt.trim().split("\n").length);
+    expect(await bare("md")).toContain("**[00:00:00]** 大家好。");
+    expect(await bare("srt")).toContain("00:00:00,500 --> 00:00:04,200\n大家好。");
+    expect(await bare("vtt")).not.toContain("<v ");
+    const bareJson = JSON.parse(await bare("json"));
+    expect(bareJson.speakers).toEqual([]);
+    expect(bareJson.segments.every((s: any) => s.speaker === null)).toBe(true);
+    expect(bareJson.segments[0].text).toBe("大家好。");
+    // Only 0 or 1: a mistyped value is refused rather than answered with names.
+    expect(await (await c.get(`/api/meetings/${id}/export?format=txt&speakers=1`)).text()).toBe(txt);
+    for (const v of ["false", "off", "", "no"]) expect((await c.get(`/api/meetings/${id}/export?format=txt&speakers=${v}`)).status).toBe(400);
+
+    // The meeting's own setting decides when the address does not say: on for a recording
+    // added without it, changed from the Export menu, and kept with the meeting.
+    expect(detail.meeting.options.exportSpeakers).toBe(true);
+    const off = ((await (await c.patch(`/api/meetings/${id}`, { exportSpeakers: false })).json()) as any).meeting;
+    expect(off.options.exportSpeakers).toBe(false);
+    // The other settings and the title are left alone.
+    expect({ ...off.options, exportSpeakers: true }).toEqual(detail.meeting.options);
+    expect(off.title).toBe(detail.meeting.title);
+    expect(await (await c.get(`/api/meetings/${id}/export?format=txt`)).text()).toBe(await bare("txt"));
+    expect(await (await c.get(`/api/meetings/${id}/export?format=txt&speakers=1`)).text()).toBe(txt);
+    // The account remembers the last choice, for the next recording added anywhere.
+    const me = async () => ((await (await c.get("/api/auth/state")).json()) as any).user.exportSpeakers;
+    expect(await me()).toBe(false);
+    expect((await c.patch(`/api/meetings/${id}`, { exportSpeakers: "no" })).status).toBe(422);
+    expect((await c.patch(`/api/meetings/${id}`, { title: "改名" })).status).toBe(200);
+    expect(((await (await c.get(`/api/meetings/${id}`)).json()) as any).meeting.options.exportSpeakers).toBe(false);
+    await c.patch(`/api/meetings/${id}`, { exportSpeakers: true });
+    expect(await me()).toBe(true);
+    expect(await (await c.get(`/api/meetings/${id}/export?format=txt`)).text()).toBe(txt);
 
     const range = await c.req("GET", `/api/meetings/${id}/media/audio`, { headers: { range: "bytes=100-199" } });
     expect(range.status).toBe(206);

@@ -645,4 +645,8 @@ export const migrations: string[] = [
   ALTER TABLE users ADD COLUMN guide TEXT;
   UPDATE users SET guide = '{"done":true,"seen":[]}' WHERE id IN (SELECT owner_id FROM meetings);
   `,
+  // 28: whether exported files say who spoke is chosen per recording (in meetings.options, as
+  // exportSpeakers; absent means yes). The account keeps the person's last choice, which the next
+  // recording they add starts with, on whatever device.
+  `ALTER TABLE users ADD COLUMN export_speakers INTEGER NOT NULL DEFAULT 1;`,
 ];

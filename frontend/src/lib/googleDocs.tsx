@@ -84,7 +84,7 @@ function SummaryDocument({ x, t }: { x: SummaryExport; t: TFn }) {
   const colon = nameColon(locale);
   const details: [string, ReactNode][] = [[t("summary.docDate"), dateTime(meeting.occurredAt ?? meeting.createdAt, locale)]];
   if (meeting.durationSec != null) details.push([t("summary.docLength"), duration(meeting.durationSec, locale)]);
-  if (meeting.speakers.length) details.push([t("summary.docSpeakers"), meeting.speakers.map((s) => s.name).join(listSep)]);
+  if (x.speakerNames && meeting.speakers.length) details.push([t("summary.docSpeakers"), meeting.speakers.map((s) => s.name).join(listSep)]);
   details.push(
     [
       t("summary.docSummary"),
@@ -152,13 +152,21 @@ function SummaryDocument({ x, t }: { x: SummaryExport; t: TFn }) {
           ).map((item, i) =>
             "slide" in item ? (
               <SlideFigure key={`s${i}`} url={x.slideImages!(item.slide.id)} at={item.slide.at} alt="" link={at(item.slide.at)} small />
-            ) : (
+            ) : x.speakerNames ? (
               <p key={i}>
                 <b>
                   <a href={at(item.run.start)}>[{stamp(item.run.start)}]</a>
                   {item.run.who ? ` ${item.run.who}` : ""}
                   {colon}
                 </b>
+                {item.run.text}
+              </p>
+            ) : (
+              // Without names: the time, then the words.
+              <p key={i}>
+                <b>
+                  <a href={at(item.run.start)}>[{stamp(item.run.start)}]</a>
+                </b>{" "}
                 {item.run.text}
               </p>
             ),

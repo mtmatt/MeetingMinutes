@@ -630,6 +630,10 @@
   font-size: var(--step--2);
   color: var(--ink-2);
 }
+/* A switch among the items: its note wraps at a set width, so the menu is as wide whatever the note says. */
+.menu-item-switch .menu-item-desc {
+  max-width: 300px;
+}
 /* A line of explanation under a menu label. */
 .menu-note {
   margin: 0;

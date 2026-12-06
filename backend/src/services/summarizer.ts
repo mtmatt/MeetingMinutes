@@ -42,12 +42,13 @@ const LINE_SEC = 60;
 const LINE_CHARS = 500;
 
 /** Merge consecutive segments of the same speaker into transcript lines (a new line every minute or so of one turn). */
-export function renderTranscript(segments: SegmentRow[], speakers: Map<string, string>): string {
+export function renderTranscript(segments: SegmentRow[], speakers: Map<string, string>, withNames = true): string {
   const lines: string[] = [];
   let current: { speaker: string | null; start: number; parts: string[]; chars: number } | null = null;
   const flush = () => {
     if (!current) return;
-    const name = current.speaker ? (speakers.get(current.speaker) ?? current.speaker) : null;
+    // Without names a change of speaker still starts a new line; it only does not say whose it is.
+    const name = withNames && current.speaker ? (speakers.get(current.speaker) ?? current.speaker) : null;
     const text = current.parts.join(" ").replace(/\s+/g, " ").trim();
     if (text) lines.push(`[${formatClock(current.start)}] ${name ? `${name}: ` : ""}${text}`);
     current = null;

@@ -41,6 +41,23 @@ describe("presets for adding a recording", () => {
     expect(left.map((p: any) => p.name)).toEqual(["週會"]);
   });
 
+  test("whether exports name the speakers is kept only when the preset says so", async () => {
+    const c = await memberClient("preset-export-speakers");
+    // Saved without it (as every preset from before the setting): nothing is said, however it is saved again.
+    const plain = ((await (await c.post("/api/presets", { name: "週會", options: { vocabulary: "OKR" }, summary: null })).json()) as any).preset;
+    expect("exportSpeakers" in plain.options).toBe(false);
+    const renamed = ((await (await c.req("PUT", `/api/presets/${plain.id}`, { json: { ...plain, name: "每週例會", isDefault: true } })).json()) as any).preset;
+    expect(renamed).toMatchObject({ name: "每週例會", isDefault: true });
+    expect("exportSpeakers" in renamed.options).toBe(false);
+
+    // Saved with it, either way, it stays.
+    const off = ((await (await c.post("/api/presets", { name: "匿名", options: { exportSpeakers: false }, summary: null })).json()) as any).preset;
+    expect(off.options.exportSpeakers).toBe(false);
+    const on = ((await (await c.req("PUT", `/api/presets/${off.id}`, { json: { ...off, options: { ...off.options, exportSpeakers: true } } })).json()) as any).preset;
+    expect(on.options.exportSpeakers).toBe(true);
+    expect((await c.post("/api/presets", { name: "z", options: { exportSpeakers: "no" }, summary: null })).status).toBe(422);
+  });
+
   test("a person may keep up to 30", async () => {
     const c = await memberClient("preset-hoarder");
     for (let i = 0; i < 30; i++) expect((await c.post("/api/presets", { name: `p${i}`, options: {}, summary: null })).status).toBe(201);

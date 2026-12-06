@@ -89,6 +89,16 @@ export const SCREENS: Screen[] = [
     },
   },
   { id: "upload", as: "member", path: () => "/new", ready: "main" },
+  {
+    id: "upload-settings",
+    as: "member",
+    path: () => "/new",
+    ready: ".advanced-toggle",
+    act: async (page) => {
+      await page.locator(".advanced-toggle").click();
+      await page.locator(".advanced-body").waitFor();
+    },
+  },
   { id: "upload-record", as: "member", path: () => "/new", ready: ".mode-tabs", act: tab(1) },
   { id: "meeting", as: "member", path: (_, a) => `/m/${a.meetings.ready}`, ready: ".transcript" },
   {
@@ -111,6 +121,18 @@ export const SCREENS: Screen[] = [
     act: async (page, v) => {
       await page.locator(".meeting-actions button", { hasText: t(v, "meeting.export") }).click();
       await page.locator("[role=menu]").waitFor();
+    },
+  },
+  {
+    id: "meeting-export-menu-unnamed",
+    as: "member",
+    path: (_, a) => `/m/${a.meetings.ready}`,
+    ready: ".meeting-actions",
+    act: async (page, v) => {
+      await page.locator(".meeting-actions button", { hasText: t(v, "meeting.export") }).click();
+      // With the switch for naming the speakers turned off (it stays open).
+      await page.locator("[role=menu] [role=menuitemcheckbox]").click();
+      await page.locator("[role=menu] [role=menuitemcheckbox][aria-checked=false]").waitFor();
     },
   },
   {

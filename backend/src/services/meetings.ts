@@ -47,6 +47,11 @@ export const DEFAULT_OPTIONS: TranscribeOptions = {
   refine: false,
 };
 
+/** A recording's settings; those added since it was made have their defaults (its exports name the speakers). */
+export function meetingOptions(m: Pick<MeetingRow, "options">): TranscribeOptions & { exportSpeakers: boolean } {
+  return { ...DEFAULT_OPTIONS, exportSpeakers: true, ...parseJson<Partial<TranscribeOptions>>(m.options, {}) };
+}
+
 export const AUDIO_EXTENSIONS = ["mp3", "wav", "m4a", "aac", "flac", "ogg", "oga", "opus", "wma", "amr", "aiff", "aif", "caf", "weba"];
 export const VIDEO_EXTENSIONS = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "wmv", "flv", "ts", "mts", "m2ts", "3gp", "mpeg", "mpg"];
 
@@ -250,7 +255,7 @@ export function meetingSummary(m: MeetingRow) {
       "SELECT group_concat(text, ' ') AS text FROM (SELECT text FROM segments WHERE meeting_id = $m ORDER BY idx LIMIT 6)",
     )
     .get({ m: m.id })?.text;
-  const options = parseJson<TranscribeOptions>(m.options, DEFAULT_OPTIONS);
+  const options = meetingOptions(m);
   return {
     id: m.id,
     title: m.title,
@@ -493,7 +498,7 @@ export function claimJob(
     db.query("UPDATE jobs SET max_sec = $s, hold = $h WHERE id = $id").run({ id: job.id, s: maxSec, h: cover });
     return {
       ...base,
-      options: { ...DEFAULT_OPTIONS, ...parseJson<Partial<TranscribeOptions>>(m.options, {}) },
+      options: meetingOptions(m),
       asr: jobAsrSettings(settings),
       diarization: jobDiarizationSettings(settings),
       ...(maxSec != null ? { credits: { maxSec } } : {}),

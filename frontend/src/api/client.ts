@@ -234,7 +234,7 @@ export const api = {
   adminPerf: (window: PerfWindow) => get<PerfReport>(`/admin/perf?window=${window}`),
   adminSaveRefine: (s: RefineSettings) => put<RefineState>("/admin/refine", s),
   adminResetRefine: () => del<RefineState>("/admin/refine"),
-  updateMeeting: (id: string, b: { title?: string; occurredAt?: number | null }) =>
+  updateMeeting: (id: string, b: { title?: string; occurredAt?: number | null; exportSpeakers?: boolean }) =>
     patch<{ meeting: MeetingSummary }>(`/meetings/${id}`, b),
   deleteMeeting: (id: string) => del<{ ok: true }>(`/meetings/${id}`),
   retranscribe: (id: string, options?: TranscribeOptions, resetSpeakerNames = false) =>
@@ -329,7 +329,8 @@ export const api = {
 export const mediaUrl = {
   audio: (id: string) => `/api/meetings/${id}/media/audio`,
   original: (id: string, download = false) => `/api/meetings/${id}/media/original${download ? "?download=1" : ""}`,
-  export: (id: string, format: string) => `/api/meetings/${id}/export?format=${format}`,
+  /** The transcript as a file, with or without who spoke: said either way, so the file is what the menu shows even while the setting is being saved. */
+  export: (id: string, format: string, speakerNames: boolean) => `/api/meetings/${id}/export?format=${format}&speakers=${speakerNames ? 1 : 0}`,
 };
 
 const MAX_RETRIES = 5;
