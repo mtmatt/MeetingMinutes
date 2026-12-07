@@ -10,8 +10,9 @@ Decided 2026-11-03.
 2. **Later, as an option: in the cloud on [Modal](https://modal.com/pricing), billed per second.** We will not rent a GPU machine that runs around the clock.
 
 Built since:
-- **2026-11-22 / 2026-11-23**: speech recognition can go to a transcription API (OpenRouter, or any OpenAI-compatible server), and speaker separation can run on the worker's CPU (sherpa-onnx) or through pyannoteAI, chosen in Admin → Transcription; see the README, "Transcribing through an API" and "Speaker separation on the CPU".
-- **2026-11-27**: on-demand cloud GPU workers on Modal are now built ([`deploy/modal/app.py`](../deploy/modal/app.py) and per-job wake-up from the backend, with HMAC-signed wake requests, fallback ordering, and idle auto-exit); see the README, "A cloud GPU started on demand (Modal)".
+
+- **2026-11-22 / 2026-11-23**: speech recognition can go to a transcription API (OpenRouter, or any OpenAI-compatible server), and speaker separation can run on the worker's CPU (sherpa-onnx) or through pyannoteAI, chosen in Admin → Transcription; see [docs/models.md](models.md), "Transcribing through an API" and "Speaker separation on the CPU".
+- **2026-11-27**: on-demand cloud GPU workers on Modal are now built ([`deploy/modal/app.py`](../deploy/modal/app.py) and per-job wake-up from the backend, with HMAC-signed wake requests, fallback ordering, and idle auto-exit); see [docs/deploy.md](deploy.md), "A cloud GPU started on demand (Modal)".
 
 ### When to move to Modal
 

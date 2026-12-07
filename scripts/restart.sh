@@ -31,7 +31,7 @@ for_owner() {
 
 root_warning() {
   if [ "$(id -u)" = 0 ]; then
-    echo "warning: starting MeetingMinutes as root; a dedicated user is safer (README, \"Running as a normal user\": scripts/setup-user.sh)" >&2
+    echo "warning: starting MeetingMinutes as root; a dedicated user is safer (docs/deploy.md, \"Running as a normal user\": scripts/setup-user.sh)" >&2
   fi
 }
 

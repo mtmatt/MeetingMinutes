@@ -19,7 +19,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ "$(id -u)" = 0 ]; then
-  echo "warning: the worker is running as root; a dedicated user is safer (README, \"Running as a normal user\": scripts/setup-user.sh)" >&2
+  echo "warning: the worker is running as root; a dedicated user is safer (docs/deploy.md, \"Running as a normal user\": scripts/setup-user.sh)" >&2
 fi
 # .env holds secrets (worker token, HF token): readable by this user only.
 # (find -perm /077 is GNU; on macOS the test is skipped and chmod is simply applied.)

@@ -60,7 +60,7 @@ Certificate installed in $dir. Make sure .env has:
   TLS_KEY_FILE=data/tls/server.key
   PUBLIC_URL=https://$domain:8443
 
-Or on the standard port, with the old address sending people over (see README,
+Or on the standard port, with the old address sending people over (see docs/deploy.md,
 "On the standard port 443"):
 
   PORT=443

@@ -87,7 +87,7 @@ GROUP=$(id -gn "$NAME")
 HOME_DIR=$(getent passwd "$NAME" | cut -d: -f6)
 if [ "$NAME" = root ]; then
   echo "warning: $PROJECT_DIR belongs to root, so the web server will run as root." >&2
-  echo "         A dedicated user is safer: see scripts/setup-user.sh (README, \"Running as a normal user\")," >&2
+  echo "         A dedicated user is safer: see scripts/setup-user.sh (docs/deploy.md, \"Running as a normal user\")," >&2
   echo "         then run this script again." >&2
 fi
 if [ ! -x "$HOME_DIR/.bun/bin/bun" ] && ! runuser -u "$NAME" -- sh -c 'command -v bun' >/dev/null 2>&1; then
