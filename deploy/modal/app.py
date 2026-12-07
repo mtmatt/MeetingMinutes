@@ -7,7 +7,7 @@ GPU; the worker claims and processes jobs like any other, and exits once the
 queue has been empty for a minute, so Modal bills only for the work.
 
 Setup (in this project's folder, with the Modal CLI: `pip install modal`, `modal setup`),
-in this order (the full guide is in the README, "A cloud GPU started on demand"):
+in this order (the full guide is in docs/deploy.md, "A cloud GPU started on demand"):
 
   1. Keys the worker needs, as a Modal secret, first: every command loads the whole
      app, whose GPU functions use it, and HF_TOKEN downloads the pyannote model

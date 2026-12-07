@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ "$(id -u)" = 0 ]; then
-  echo "warning: the web server is running as root; a dedicated user is safer (README, \"Running as a normal user\": scripts/setup-user.sh)" >&2
+  echo "warning: the web server is running as root; a dedicated user is safer (docs/deploy.md, \"Running as a normal user\": scripts/setup-user.sh)" >&2
 fi
 # .env holds secrets (worker token, HF token): readable by this user only.
 if [ -f .env ] && [ -n "$(find .env -perm /077 2>/dev/null)" ]; then

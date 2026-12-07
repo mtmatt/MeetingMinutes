@@ -12,7 +12,7 @@
 #   server.crt / server.key  the certificate the web server presents (825 days).
 #
 # Browsers show a warning until they trust ca.crt. Either install ca.crt on the
-# team's computers once (see README, "Serving directly on a port"), or accept the
+# team's computers once (see docs/deploy.md, "Option A"), or accept the
 # warning after comparing the fingerprint printed below. If you have a domain
 # name, a publicly trusted certificate (e.g. acme.sh with a DNS challenge) avoids
 # the warning entirely; point TLS_CERT_FILE / TLS_KEY_FILE at it instead.
