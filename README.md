@@ -94,3 +94,9 @@ Open the site, enter the setup token (also saved in `data/setup.token`), and cre
 - [Operations](docs/operations.md): updating, backups, disk space, and what to do when something goes wrong.
 - [Development](docs/development.md): running it locally, tests, and the project layout.
 - [Roadmap](docs/ROADMAP.md): planned changes.
+
+## License
+
+Minutes is free software under the [GNU Affero General Public License v3.0](LICENSE) or any later version. You may use, change and share it; copies you share, changed or not, must come with their source code under the same licence. If you run a changed copy as a service that other people use over a network, you must offer them its source code, as section 13 of the licence says.
+
+The models and services it uses come under their own terms, which this licence does not change: the speech and speaker models it downloads from Hugging Face (accept pyannote's conditions there, as [Requirements](#requirements) says), the summary model you run, and any hosted API you choose.
