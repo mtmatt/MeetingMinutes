@@ -4,6 +4,8 @@ import { db, now } from "../db";
 import { parseJson } from "../lib/util";
 import { deleteSetting, readSetting, writeSetting } from "./settingsStore";
 import { config } from "../config";
+import { onTransferSettled, transferFor } from "./mediaTransfer";
+import { getMeeting } from "./meetings";
 import { assertSafeHost, isForbiddenHost, isLoopbackUrl } from "./summarySettings";
 import { type WorkerCapabilities, canRun } from "./transcriberSettings";
 import { effectiveSettings, fallbackDelaySec } from "./workerProfiles";
@@ -220,8 +222,14 @@ function lastCapabilities(keyId: string): WorkerCapabilities | undefined {
  * Wakes each on-demand worker that is offline while a job it could take is
  * waiting for it: at most one call per WAKE_RETRY_MS, and WAKE_TRIES_PER_JOB
  * for any one job. Returns the workers called.
+ *
+ * Not for a job whose audio-only copy (mediaTransfer.ts) is still being made:
+ * the worker would only wait for it, on a GPU billed by the second. Looking
+ * starts the copy, and a finished copy looks again at once.
  */
 export async function wakeSweep(t = now()): Promise<string[]> {
+  // Here rather than at load time: mediaTransfer and this module import each other (through meetings).
+  onTransferSettled(copyReady);
   const urls = all();
   const woken: string[] = [];
   for (const keyId of Object.keys(urls)) {
@@ -234,12 +242,16 @@ export async function wakeSweep(t = now()): Promise<string[]> {
     const can = caps ? canRun(caps, effectiveSettings(keyId)) : { transcribe: true, voiceprint: true };
     const before = t - fallbackDelaySec(keyId) * 1000;
     const job = db
-      .query<{ id: string }, { t: number; v: number; before: number }>(
-        `SELECT id FROM jobs WHERE status = 'queued' AND created_at <= $before
+      .query<{ id: string; meeting_id: string }, { t: number; v: number; before: number }>(
+        `SELECT id, meeting_id FROM jobs WHERE status = 'queued' AND created_at <= $before
            AND ((kind = 'transcribe' AND $t) OR (kind = 'voiceprint' AND $v))
-         ORDER BY kind = 'voiceprint', created_at ASC LIMIT 1`,
+         ORDER BY kind = 'voiceprint', created_at ASC LIMIT 20`,
       )
-      .get({ t: can.transcribe ? 1 : 0, v: can.voiceprint ? 1 : 0, before });
+      .all({ t: can.transcribe ? 1 : 0, v: can.voiceprint ? 1 : 0, before })
+      .find((j) => {
+        const m = getMeeting(j.meeting_id);
+        return m != null && transferFor(m).kind !== "pending";
+      });
     if (!job) continue;
     if (state?.jobId === job.id && state.tries >= WAKE_TRIES_PER_JOB) continue;
     woken.push(keyId);
@@ -249,11 +261,21 @@ export async function wakeSweep(t = now()): Promise<string[]> {
 }
 
 let pending: ReturnType<typeof setTimeout> | null = null;
+let pendingDue = 0;
+
+/** A copy that a job was waiting for is ready: wake its worker now, not at the next sweep. */
+function copyReady() {
+  scheduleWakeCheck(0);
+}
 
 /** After a job is queued: look soon (a worker already running usually claims it first). */
 export function scheduleWakeCheck(delayMs = 3000) {
-  if (pending) return;
+  const due = Date.now() + delayMs;
+  // One check at a time; a sooner one (a copy just ready) replaces a later one.
+  if (pending && pendingDue <= due) return;
   if (!Object.keys(all()).length) return;
+  if (pending) clearTimeout(pending);
+  pendingDue = due;
   pending = setTimeout(() => {
     pending = null;
     wakeSweep().catch((e) => console.error("[workers] wake-up check failed:", e));

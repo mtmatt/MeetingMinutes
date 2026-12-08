@@ -161,7 +161,7 @@ How it works, and what it protects:
 
 - **Its own credential.** Enrolling trades the code (single use) for a token that only this machine holds, in `data/worker-credential.json`, readable by its user only. The server keeps only a hash of it. **Revoke** stops it at once and puts any recording it was working on back in the queue. The shared `WORKER_TOKEN` stays for workers on the server itself.
 - **Only its own jobs.** A remote worker can use only worker IDs under its own key, and can download only the recording of a job it is running at that moment. It gets URLs, never paths on the server. Compacting originals, which rewrites files on the server's disk, is left to the server's own worker.
-- **Only the sound travels.** The worker downloads a small audio-only copy (mono Opus, 48 kbit/s: about 21 MB per hour), not the file as uploaded, which may be a video or an uncompressed WAV many times larger. The server makes it when the job is claimed, with the ffmpeg in the worker's Python environment on the server (or `FFMPEG_BIN`, or one on the PATH), one at a time and at low priority, and removes it once the job is done. Whether the original has video is found on the server, so the video pane still works. Recordings under 8 MB, already compacted ones, or a server without ffmpeg send the original as before. The meeting page shows the download as the first tenth of the progress bar ("Sending the recording").
+- **Only the sound travels.** The worker downloads a small audio-only copy (mono Opus, 48 kbit/s: about 21 MB per hour), not the file as uploaded, which may be a video or an uncompressed WAV many times larger. The server makes it when the job is claimed (for a worker started on demand, before it is woken: see below), with the ffmpeg in the worker's Python environment on the server (or `FFMPEG_BIN`, or one on the PATH), one at a time and at low priority, and removes it once the job is done. Audio that is already compressed (192 kbit/s or less, with no video, read from the file's header in under a second) is sent as it is: a copy would save only a few megabytes an hour, and on a small server takes minutes to make. Whether the original has video is found on the server, so the video pane still works. Recordings under 8 MB, already compacted ones, or a server without ffmpeg also send the original. The meeting page shows the download as the first tenth of the progress bar ("Sending the recording").
 - **In transit and afterwards.** Everything goes over the site's HTTPS, with the certificate verified (`MM_CA_FILE` for a self-signed one). Downloads resume after a dropped connection; the playback copy and waveform go back in chunks and are put in place only when the job completes. The worker works in a private temporary folder that is deleted after each job, so no recording stays on that machine.
 - **People are told.** While any machine is enrolled, the upload page says recordings may be processed on other computers the administrator connected.
 
@@ -221,7 +221,7 @@ Run these in this repository's folder, in this order.
    ```bash
    modal run deploy/modal/app.py::prepare
    ```
-7. **Enter the wake-up address** on the site: in that worker's **Settings** (Admin → System), paste it as the **wake-up address**, save, and press **Wake it now**. "Wake-up sent" means the whole path works: the server signed the call, Modal checked it and started the GPU. With nothing queued, the worker exits again within a minute. The same dialog sets what this machine runs (speech recognition and speaker separation), like any worker.
+7. **Enter the wake-up address** on the site: in that worker's **Settings** (Admin → System), paste it as the **wake-up address**, save, and press **Wake it now**. "Wake-up sent" means the whole path works: the server signed the call, Modal checked it and started the GPU. With nothing queued, the worker exits again within about 15 seconds. The same dialog sets what this machine runs (speech recognition and speaker separation), like any worker.
 8. **Try a short recording.** The worker shows as **Standby** in the list, **Connected** while it works, then Standby again. Then look at the run in the Modal dashboard: how long it took and what it cost. Measure an hour-long meeting once before relying on an estimate for pricing.
 
 #### How it behaves
@@ -229,19 +229,19 @@ Run these in this repository's folder, in this order.
 - **When it is called.** The server checks every 15 seconds, and right after a recording is queued. It calls only while the worker is offline and a job it can take is waiting: for a worker marked as a fallback, only once the job has waited its turn. It calls at most once every 2 minutes (a cold start, model loading included, takes about one to two minutes), and gives up on a job after 3 calls that did not lead to it being taken. Once the worker has come up since a call, new work calls it again at once; and as it exits when idle it tells the server, so it counts as offline right away rather than for another minute. While it is starting, the list shows **Starting**: it takes the recording by itself once up, so there is no need to wake it by hand. The settings dialog shows how the last call went.
 - **Only the server can start it.** Each call is signed with an HMAC of the time and the worker's ID, keyed by the hash of the worker's token, which the server stores and the worker can compute. The wake-up endpoint (a small CPU function) answers anyone else with 401 and starts no GPU. It also refuses a call more than a minute old and any call no newer than the last one it accepted, so a call seen on the way cannot be sent again; and while a worker run is starting or working it starts no second one. It holds only the key ID and the token's hash (in a Modal Dict), no secrets and not the volume with the credential. One container runs at a time.
 - **What it runs** follows the machine's settings, like any worker. A typical choice is speakers separated by pyannote on the Modal GPU, with speech recognised by Qwen3-ASR on that GPU or through the API. On a T4, which has no bfloat16, the ASR model loads in float16 by itself.
-- **Costs.** GPU time is billed per second, from the container's start (cold start and model loading included) until the worker exits a minute after the queue empties.
+- **Costs.** GPU time is billed per second, from the container's start (cold start and model loading included) until the worker exits a minute after the queue empties. So that the GPU does not wait for the server: a recording that needs an audio-only copy has it made first, the worker is woken when the copy is ready, and a worker already running is not handed a recording whose copy is still being made.
 - **With other workers.** If a machine of your own (a Mac, a GPU box) also works for the site, mark the Modal worker as a **fallback**: your machine takes recordings while it is on, and Modal is called only when a recording has waited.
 
 #### Settings
 
 Environment variables of `modal deploy` (and of `modal run`, which must match):
 
-| Variable               | Default                 | What it does                                                     |
-| ---------------------- | ----------------------- | ---------------------------------------------------------------- |
-| `MM_MODAL_GPU`         | `T4`                    | GPU type: `T4` (16 GB), `L4` (24 GB), `A10G`, …                  |
-| `MM_MODAL_IDLE_SEC`    | `60`                    | Seconds without work before the worker exits.                    |
-| `MM_MODAL_SECRET`      | `meetingminutes-worker` | Name of the Modal secret with the keys.                          |
-| `MM_MODAL_TIMEOUT_SEC` | `21600` (6 hours)       | Longest one run may take (a long recording and what follows it). |
+| Variable               | Default                 | What it does                                                      |
+| ---------------------- | ----------------------- | ----------------------------------------------------------------- |
+| `MM_MODAL_GPU`         | `T4`                    | GPU type: `T4` (16 GB), `L4` (24 GB), `A10G`, …                   |
+| `MM_MODAL_IDLE_SEC`    | `60`                    | Seconds without work, after a recording, before the worker exits. |
+| `MM_MODAL_SECRET`      | `meetingminutes-worker` | Name of the Modal secret with the keys.                           |
+| `MM_MODAL_TIMEOUT_SEC` | `21600` (6 hours)       | Longest one run may take (a long recording and what follows it).  |
 
 #### Updating
 

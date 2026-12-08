@@ -31,7 +31,7 @@ Enrolled with an earlier version of this file? Run once:
 
 Settings at deploy time (environment variables of `modal deploy`):
   MM_MODAL_GPU      GPU type: T4 (16 GB, the default), L4 (24 GB), A10G, ...
-  MM_MODAL_IDLE_SEC seconds without work before the worker exits (default 60)
+  MM_MODAL_IDLE_SEC seconds without work, after a recording, before the worker exits (default 60)
   MM_MODAL_SECRET   name of the Modal secret with the keys (default meetingminutes-worker)
   MM_MODAL_TIMEOUT_SEC  longest one run may take (default 21600, 6 hours)
 """
@@ -55,6 +55,10 @@ WORKER = _HERE.parents[2] / "worker" if len(_HERE.parents) > 2 else Path("/opt/m
 APP_NAME = os.environ.get("MM_MODAL_APP", "meetingminutes-worker")
 GPU = os.environ.get("MM_MODAL_GPU", "T4")
 IDLE_SEC = os.environ.get("MM_MODAL_IDLE_SEC", "60")
+# After the GPU session has ended (it already waited IDLE_SEC for more work), or when a wake-up
+# finds nothing to do: long enough for a few claims (every 3 s, or 10 s after a failed one, as
+# while the server restarts), then exit.
+AFTER_SESSION_SEC = "15"
 SECRET = os.environ.get("MM_MODAL_SECRET", "meetingminutes-worker")
 # Longest a container may run: a session covers a long recording and whatever queued after it.
 TIMEOUT_SEC = int(os.environ.get("MM_MODAL_TIMEOUT_SEC", str(6 * 3600)))
@@ -143,9 +147,12 @@ def worker():
     if state.get("wake_key") is None:
         # Enrolled before the wake-up endpoint kept its own key.
         _publish_wake_key(cred["workerId"], cred["token"])
-    env = {**os.environ, **WORKER_ENV, "MM_EXIT_WHEN_IDLE_SEC": IDLE_SEC}
-    # Keep the models loaded between recordings that arrive close together.
-    env.setdefault("MODEL_KEEPALIVE_SEC", "60")
+    # The whole container is billed as the GPU, so wait for more work once, not twice: the GPU
+    # session keeps the models loaded for IDLE_SEC after its last job (MODEL_KEEPALIVE_SEC in the
+    # secret overrides it), and once it has ended the worker itself exits after AFTER_SESSION_SEC
+    # (it waited a full IDLE_SEC as well, before).
+    env = {**os.environ, **WORKER_ENV, "MM_EXIT_WHEN_IDLE_SEC": AFTER_SESSION_SEC}
+    env.setdefault("MODEL_KEEPALIVE_SEC", IDLE_SEC)
     try:
         code = subprocess.run([sys.executable, "-m", "mm_worker", "run"], env=env, cwd="/opt/mm").returncode
     finally:

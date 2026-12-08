@@ -131,7 +131,14 @@ internalRoutes.post("/jobs/claim", async (c) => {
     // Compacting rewrites originals on this server's disk: workers here only.
     (k): k is JobKind => k === "transcribe" || k === "voiceprint" || (k === "compact" && !remote),
   );
-  const job = claimJob(input.workerId, kinds, input.capabilities, profileIdFor(c.get("worker").keyId));
+  // A worker elsewhere is not handed a recording whose audio-only copy is still being made (looking starts it).
+  const notNow = remote
+    ? (meetingId: string) => {
+        const m = getMeeting(meetingId);
+        return m != null && transferFor(m).kind === "pending";
+      }
+    : undefined;
+  const job = claimJob(input.workerId, kinds, input.capabilities, profileIdFor(c.get("worker").keyId), notNow);
   if (!job) return c.body(null, 204);
   if (remote && job.kind !== "compact") {
     // Start making the small copy it will download, so it is ready (or nearly) when asked for.
