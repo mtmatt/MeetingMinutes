@@ -844,7 +844,7 @@ export const en = {
     revokedRequeued: "Revoked; {n} recordings went back to the queue",
     addTitle: "Add a worker",
     name: "Name",
-    namePlaceholder: "e.g. Lab 4090, my MacBook",
+    namePlaceholder: "e.g. Modal T4, my MacBook",
     nameHint: "Only for telling machines apart here.",
     create: "Create enrollment code",
     codeTitle: "Run on {name}",

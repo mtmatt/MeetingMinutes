@@ -56,7 +56,7 @@ Planned changes, including where transcription will run, are in [docs/ROADMAP.md
 
 ## Requirements
 
-- Linux x86-64 with an NVIDIA driver recent enough for CUDA 12.8 PyTorch wheels (R570 or newer is safest). No CUDA toolkit is needed; PyTorch wheels bundle the runtime.
+- Linux x86-64. Speech recognition and speaker separation run by default on a T4 GPU on [Modal](docs/deploy.md#a-cloud-gpu-started-on-demand-modal), started when there is work and stopped when idle. To use a GPU of your own instead: an NVIDIA driver recent enough for CUDA 12.8 PyTorch wheels (R570 or newer is safest). No CUDA toolkit is needed; PyTorch wheels bundle the runtime.
 - Around 15 GB of disk for Python packages and models, plus space for recordings.
 - Outbound HTTPS for installation, model downloads (Hugging Face), and a hosted API if you use one.
 - For summaries, either about 13 GB of disk and a GPU with room for the local model (see [Choosing the summary model](docs/models.md#choosing-the-summary-model)), or an API key from a hosted provider (Anthropic, OpenAI, OpenRouter or Google Gemini).
