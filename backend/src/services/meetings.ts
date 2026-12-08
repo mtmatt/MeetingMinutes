@@ -437,6 +437,8 @@ export function claimJob(
   kinds: JobKind[] = ["transcribe"],
   capabilities?: WorkerCapabilities,
   profileId: string = LOCAL_PROFILE,
+  /** Whether to pass over a meeting for now (a remote worker would only wait for its audio-only copy). */
+  notNow?: (meetingId: string) => boolean,
 ): ClaimedJob | null {
   return db.transaction((): ClaimedJob | null => {
     // The settings of the machine asking (its own, or the site-wide ones), and only what it can do under them.
@@ -454,14 +456,16 @@ export function claimJob(
            AND NOT (j.kind = 'transcribe' AND j.hold IS NOT NULL AND EXISTS (
              SELECT 1 FROM jobs r JOIN meetings rm ON rm.id = r.meeting_id
               WHERE r.status = 'running' AND r.kind = 'transcribe' AND r.hold IS NOT NULL AND rm.owner_id = jm.owner_id))
-         ORDER BY j.kind = 'compact', j.kind = 'voiceprint', j.created_at ASC LIMIT 1`,
+         ORDER BY j.kind = 'compact', j.kind = 'voiceprint', j.created_at ASC LIMIT 20`,
       )
-      .get({
+      .all({
         t: kinds.includes("transcribe") && can.transcribe ? 1 : 0,
         v: kinds.includes("voiceprint") && can.voiceprint ? 1 : 0,
         c: kinds.includes("compact") ? 1 : 0,
         before,
-      });
+      })
+      // In the order they would be handed out: the first that is not passed over.
+      .find((j) => j.kind === "compact" || !notNow?.(j.meeting_id));
     if (!job) return null;
     const t = now();
     db.query(

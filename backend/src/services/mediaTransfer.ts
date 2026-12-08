@@ -17,12 +17,19 @@ import { getMeeting, meetingDir, originalPath } from "./meetings";
  * original has video is found here, from the original, and recorded when the
  * transcription comes back.
  *
- * The copy is made on first request, here, with ffmpeg (the one that comes with
- * the worker's Python packages, FFMPEG_BIN, or one on the PATH), one at a time
- * and at low priority, so the web server stays responsive on a small machine.
- * Until it is ready the worker is told to ask again; without ffmpeg, or when
- * the copy would not be much smaller, the original is sent as before. The
- * copy is removed once nothing is running for the meeting.
+ * The copy is made here with ffmpeg (the one that comes with the worker's
+ * Python packages, FFMPEG_BIN, or one on the PATH), one at a time and at low
+ * priority, so the web server stays responsive on a small machine. It is
+ * started when a job is claimed, or earlier, before a worker started on
+ * demand is woken (workerWake.ts), so that a cloud GPU is not paid for while
+ * it waits for the copy. Until it is ready the worker is told to ask again.
+ *
+ * Making it is slow on a small server (a three-hour recording took 13 minutes
+ * on one), and saves little when the original is already compressed audio: so
+ * ffmpeg first reads only the original's header, and audio at
+ * `sendAsIsKbps` or less, with no video, is sent as it is. So is the original
+ * without ffmpeg, or when the copy would not be much smaller. The copy is
+ * removed once nothing is running for the meeting.
  */
 
 export const TRANSFER_FILE = "transfer.ogg";
@@ -34,6 +41,12 @@ export const transferTuning = {
   minOriginalBytes: 8 * 1024 * 1024,
   /** Bound ffmpeg encoding to MAX_AUDIO_HOURS (+2s slack so the worker still sees over-limit files). */
   maxAudioSec: config.media.maxAudioHours * 3600,
+  /**
+   * Audio-only originals at this bitrate or less are sent as they are: a copy would save a few
+   * megabytes an hour (seconds of download) and take minutes to make. Video and CD-quality WAV
+   * or FLAC are still copied; low-rate lossless audio (16 kHz mono FLAC) is sent as it is.
+   */
+  sendAsIsKbps: 192,
 };
 /** The copy must be at most this share of the original's size to be worth sending instead. */
 const MAX_RATIO = 0.8;
@@ -57,8 +70,29 @@ interface TransferMeta {
   error?: string;
 }
 
+/** Meetings whose copy is being decided on or made: the header is read at once, encodes wait in `queue`. */
 const encoding = new Map<string, Promise<void>>();
+/** Meetings whose copy failed in a way that left no record (a full disk): the original is sent for a while. */
+const failedAt = new Map<string, number>();
+const RETRY_FAILED_MS = 10 * 60 * 1000;
+/** Encodes, one at a time. Never left rejected: a failed encode must not stop the ones after it. */
 let queue: Promise<void> = Promise.resolve();
+const settledListeners: (() => void)[] = [];
+
+/** Called whenever a copy is settled (made, or decided against), so work waiting for it can go on. */
+export function onTransferSettled(fn: () => void) {
+  if (!settledListeners.includes(fn)) settledListeners.push(fn);
+}
+
+function settled() {
+  for (const fn of settledListeners) {
+    try {
+      fn();
+    } catch (e) {
+      console.error("[media] a listener for a finished copy failed:", e);
+    }
+  }
+}
 
 let ffmpegCache: string | null | undefined;
 
@@ -145,9 +179,19 @@ export function transferFor(m: MeetingRow): TransferState {
     return { kind: "ready", path: file, size: statSync(file).size, hasVideo: meta.hasVideo };
   }
   if (encoding.has(m.id)) return { kind: "pending" };
+  const failed = failedAt.get(m.id);
+  if (failed != null && Date.now() - failed < RETRY_FAILED_MS) return { kind: "original" };
   const bin = ffmpegBin();
   if (!bin) return { kind: "original" };
-  const job = (queue = queue.then(() => encode(m.id, bin, src)).finally(() => encoding.delete(m.id)));
+  const job = prepare(m.id, bin, src)
+    .catch((e) => {
+      failedAt.set(m.id, Date.now());
+      console.warn(`[media] could not make the transfer copy of ${m.id}; sending the original.`, e);
+    })
+    .finally(() => {
+      encoding.delete(m.id);
+      settled();
+    });
   encoding.set(m.id, job);
   return { kind: "pending" };
 }
@@ -159,8 +203,67 @@ export function transferHasVideo(m: MeetingRow): boolean | null {
 }
 
 /** For tests: wait for the copies being made. */
-export function transfersSettled(): Promise<void> {
-  return queue;
+export async function transfersSettled(): Promise<void> {
+  while (encoding.size) await Promise.allSettled([...encoding.values()]);
+}
+
+type Source = { path: string; source: string; size: number; mtimeMs: number };
+
+/** Sends already-compressed audio as it is (read from the header, at once); queues an encode for the rest. */
+async function prepare(id: string, bin: string, src: Source) {
+  if (await sendAsIs(id, bin, src)) return;
+  const run = queue.then(() => encode(id, bin, src));
+  queue = run.catch(() => {});
+  await run;
+}
+
+/** Whether the original is audio that is not worth copying; if so, records that it is sent as it is. */
+async function sendAsIs(id: string, bin: string, src: Source): Promise<boolean> {
+  const dir = meetingDir(id);
+  if (!existsSync(dir)) return false;
+  let header = "";
+  try {
+    const probe = Bun.spawn([bin, "-hide_banner", "-nostdin", "-protocol_whitelist", "file", "-i", src.path], {
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    const timer = setTimeout(() => probe.kill(), 30_000);
+    try {
+      header = await new Response(probe.stderr).text();
+      await probe.exited;
+    } finally {
+      clearTimeout(timer);
+    }
+    // Stopped part way: what it printed may lack the video stream.
+    if (probe.signalCode) return false;
+  } catch {
+    return false;
+  }
+  const { hasVideo, kbps, durationSec } = probeOriginal(header, src.size);
+  if (hasVideo !== false || kbps == null || kbps > transferTuning.sendAsIsKbps) return false;
+  // Longer than a recording may be: the copy is cut there, so the worker downloads only that much.
+  if (transferTuning.maxAudioSec > 0 && (durationSec == null || durationSec > transferTuning.maxAudioSec)) return false;
+  const meta: TransferMeta = { source: src.source, size: src.size, mtimeMs: src.mtimeMs, use: "original", hasVideo: false };
+  writeFileSync(metaPath(id), JSON.stringify(meta));
+  console.log(`[media] sending the original of ${id} as it is: audio at ${Math.round(kbps)} kbit/s (${(src.size / 1e6).toFixed(1)} MB)`);
+  return true;
+}
+
+/**
+ * What `ffmpeg -i` says about a file from its header alone (no output, so it exits at once):
+ * whether it has video, and its overall bitrate in kbit/s (from the header, or size ÷ duration).
+ */
+export function probeOriginal(
+  stderr: string,
+  size: number,
+): { hasVideo: boolean | null; kbps: number | null; durationSec: number | null } {
+  const hasVideo = hasVideoStream(stderr);
+  const d = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
+  const sec = d ? Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]) : null;
+  const durationSec = sec != null && sec > 0 ? sec : null;
+  const stated = /Duration:[^\n]*bitrate:\s*(\d+(?:\.\d+)?)\s*kb\/s/.exec(stderr);
+  if (stated) return { hasVideo, kbps: Number(stated[1]), durationSec };
+  return { hasVideo, kbps: durationSec ? (size * 8) / durationSec / 1000 : null, durationSec };
 }
 
 /** Streams, as `ffmpeg -i` lists them; cover art in audio files is a video stream flagged "attached pic". */
@@ -170,7 +273,7 @@ function hasVideoStream(stderr: string): boolean | null {
   return streams.some((l) => l.includes(": Video:") && !l.includes("attached pic"));
 }
 
-async function encode(id: string, bin: string, src: { path: string; source: string; size: number; mtimeMs: number }) {
+async function encode(id: string, bin: string, src: Source) {
   const dir = meetingDir(id);
   if (!existsSync(dir)) return;
   const tmp = join(dir, TRANSFER_TMP);

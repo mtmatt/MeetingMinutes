@@ -11,6 +11,19 @@ import numpy as np
 log = logging.getLogger("mm_worker.asr")
 
 
+def native_bf16(torch, device) -> bool:
+    """Whether the GPU computes in bfloat16 itself (Ampere, compute capability 8, or later).
+
+    Not torch.cuda.is_bf16_supported(): recent versions answer yes on a T4 too, which only
+    emulates it. The model then runs about three times slower there than in float16.
+    """
+    try:
+        major, _ = torch.cuda.get_device_capability(device)
+    except Exception:
+        return bool(torch.cuda.is_bf16_supported())
+    return major >= 8
+
+
 class Transcriber:
     def __init__(self, model: str, device: str, backend: str = "transformers", batch_size: int = 16, max_new_tokens: int = 512):
         self.model_name = model
@@ -40,7 +53,7 @@ class Transcriber:
             chosen = os.environ.get("ASR_DTYPE", "").strip()
             if not chosen:
                 chosen = "bfloat16"
-                if str(self.device).startswith("cuda") and torch.cuda.is_available() and not torch.cuda.is_bf16_supported():
+                if str(self.device).startswith("cuda") and torch.cuda.is_available() and not native_bf16(torch, self.device):
                     chosen = "float16"
                     log.info("this GPU has no bfloat16: loading the ASR model in float16")
             dtype = getattr(torch, chosen)
