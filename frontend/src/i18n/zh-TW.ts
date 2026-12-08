@@ -846,7 +846,7 @@ export const zhTW: Dict = {
     revokedRequeued: "已撤銷，{n} 段錄音回到佇列",
     addTitle: "新增 worker",
     name: "名稱",
-    namePlaceholder: "例如：研究室 4090、我的 MacBook",
+    namePlaceholder: "例如：Modal T4、我的 MacBook",
     nameHint: "只用來在這裡辨認是哪台電腦。",
     create: "產生註冊碼",
     codeTitle: "在「{name}」上執行",

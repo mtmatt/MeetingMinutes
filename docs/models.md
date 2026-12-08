@@ -2,23 +2,23 @@
 
 Which speech and summary models the service uses, how to compare them, and how to send transcription or summaries to an API instead. Installation is in the [README](../README.md#installation).
 
-## Choosing the ASR model (RTX 4090)
+## Choosing the ASR model (T4 on Modal)
 
-The target is Mandarin–English code-switched meetings, with Traditional Chinese output, on one or two RTX 4090s (24 GB each).
+The target is Mandarin–English code-switched meetings, with Traditional Chinese output, on a T4 (16 GB), the cloud GPU the service starts on [Modal](deploy.md#a-cloud-gpu-started-on-demand-modal) when there is work. Any NVIDIA GPU with enough memory, such as an RTX 4090 of your own, works as well.
 
-| Option                               | Chinese                      | English                 | Code-switching                | Notes                                                                                                                         |
-| ------------------------------------ | ---------------------------- | ----------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| **Qwen3-ASR-1.7B** (chosen)          | AISHELL-2 WER **2.71**       | LibriSpeech 1.63 / 3.38 | strong; language ID per chunk | Apache-2.0 (2026). Accepts a text _context_ for names and jargon. Transformers and vLLM backends. About 5 GB of VRAM in bf16. |
-| Whisper large-v3 / turbo             | AISHELL-2 WER 5.06           | 1.51 / 3.97             | good                          | Tends to output Simplified. Known hallucination loops on silence.                                                             |
-| Breeze-ASR-25 (Whisper-v2 fine-tune) | tuned for Taiwanese Mandarin | good                    | good                          | Apache-2.0. Outputs Traditional Chinese. Compare it on your own meetings (below); still has Whisper's failure modes.          |
-| SenseVoice / Paraformer              | very fast, strong Mandarin   | weaker English          | weak                          | Better suited to Mandarin-only audio.                                                                                         |
-| Parakeet / Canary                    | –                            | best-in-class           | –                             | English only.                                                                                                                 |
+| Option                               | Chinese                      | English                 | Code-switching                | Notes                                                                                                                                           |
+| ------------------------------------ | ---------------------------- | ----------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Qwen3-ASR-1.7B** (chosen)          | AISHELL-2 WER **2.71**       | LibriSpeech 1.63 / 3.38 | strong; language ID per chunk | Apache-2.0 (2026). Accepts a text _context_ for names and jargon. Transformers and vLLM backends. About 5 GB of VRAM in bf16 (float16 on a T4). |
+| Whisper large-v3 / turbo             | AISHELL-2 WER 5.06           | 1.51 / 3.97             | good                          | Tends to output Simplified. Known hallucination loops on silence.                                                                               |
+| Breeze-ASR-25 (Whisper-v2 fine-tune) | tuned for Taiwanese Mandarin | good                    | good                          | Apache-2.0. Outputs Traditional Chinese. Compare it on your own meetings (below); still has Whisper's failure modes.                            |
+| SenseVoice / Paraformer              | very fast, strong Mandarin   | weaker English          | weak                          | Better suited to Mandarin-only audio.                                                                                                           |
+| Parakeet / Canary                    | –                            | best-in-class           | –                             | English only.                                                                                                                                   |
 
 Qwen3-ASR-1.7B roughly halves Whisper-large-v3's Chinese error rate, keeps English at parity, and takes a vocabulary prompt, which matters for product names in meetings. The 0.6B variant exists if throughput matters more than accuracy.
 
 Speaker diarization uses **pyannote `speaker-diarization-community-1`**. It improves on 3.1 for speaker counting (for example AliMeeting DER 20.3 vs 24.5). The worker takes each speaker turn, merges short same-speaker turns, splits long ones at quiet points (≤ 30 s), and transcribes those segments in batches. Segment boundaries become the transcript timestamps.
 
-On a 4090, both models together use roughly 6–8 GB. Each GPU runs one GPU session at a time, so two GPUs process two meetings in parallel. `ASR_BACKEND=vllm` (install with `--vllm`) gives higher throughput on long recordings.
+Both models together use roughly 6–8 GB (measured on an RTX 4090), well within a T4's 16 GB. Modal runs one GPU container at a time, so meetings are processed one after another; on machines of your own, each GPU runs one GPU session at a time, so two GPUs process two meetings in parallel. `ASR_BACKEND=vllm` (install with `--vllm`) gives higher throughput on long recordings.
 
 Sources: [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR), [Qwen3-ASR technical report](https://arxiv.org/abs/2601.21337), [pyannote community-1 benchmarks](https://github.com/pyannote/pyannote-audio).
 
@@ -162,7 +162,7 @@ Choosing a hosted API sends the transcript, speaker names and meeting title to t
 
 ### The default: Qwen3.8 27B, 3-bit
 
-The default model is `batiai/qwen3.8-27b:q3`: Qwen3.8 27B quantised to 3 bits (Q3_K_M), about 13 GB on disk. It is a hybrid model: only 16 of its 64 layers use full attention and keep a KV cache that grows with the context (4 KV heads of 256 dimensions each); the other 48 are Gated DeltaNet layers with a fixed-size state. So the default 64K-token context window costs only about 2 GB with the 8-bit KV cache `scripts/llm.sh serve` turns on (4 GB at 16 bits, 4.3 GB for 128K), and the model with its context fits one 24 GB RTX 4090 with room to spare. It is not in Ollama's own library, which offers Qwen3.8 27B only at 4 bits (`qwen3.8:27b`, about 18 GB); that one is a good choice when memory allows. Any other model can be entered by name, for example a smaller `qwen3:14b`.
+The default model is `batiai/qwen3.8-27b:q3`: Qwen3.8 27B quantised to 3 bits (Q3_K_M), about 13 GB on disk. It is a hybrid model: only 16 of its 64 layers use full attention and keep a KV cache that grows with the context (4 KV heads of 256 dimensions each); the other 48 are Gated DeltaNet layers with a fixed-size state. So the default 64K-token context window costs only about 2 GB with the 8-bit KV cache `scripts/llm.sh serve` turns on (4 GB at 16 bits, 4.3 GB for 128K), and the model with its context, about 15 GB, fits a 24 GB GPU (an L4 or an RTX 4090) with room to spare, but leaves almost nothing free on a 16 GB T4. It is not in Ollama's own library, which offers Qwen3.8 27B only at 4 bits (`qwen3.8:27b`, about 18 GB); that one is a good choice when memory allows. Any other model can be entered by name, for example a smaller `qwen3:14b`.
 
 Memory: the model is loaded only while a summary is being written and released right after (`LLM_KEEP_ALIVE_SEC=0`), the same policy as the transcription models. A transcription session needs `MIN_FREE_VRAM_GB` (8 GB) free, so while a summary runs on a GPU, transcription uses the other GPU or waits for the summary to finish. With two GPUs you can also keep them apart: `LLM_GPUS=1` for Ollama and `WORKER_GPUS=0` for transcription.
 
