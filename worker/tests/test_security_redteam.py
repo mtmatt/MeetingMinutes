@@ -24,7 +24,9 @@ def test_h1_install_cert_script_refuses_bad_domain_and_keeps_root_isolation():
     assert 'chown "$owner:$group" "$dir"' not in script
     assert 'chown root:"$group" "$dir"' in script
     assert "chmod 750" in script
-    assert "runuser -l" in script
+    assert "install_bin=$(type -P install)" in script
+    assert "deploy_cmd=\"install " not in script
+    assert "$(type -P runuser) -l" in script
     # Shell injection / traversal in domain argument is refused before anything runs.
     for bad in ("example.com;id", "../etc/passwd", "a b"):
         proc = subprocess.run(["bash", str(REPO_ROOT / "scripts" / "install-cert.sh"), bad], capture_output=True, text=True)

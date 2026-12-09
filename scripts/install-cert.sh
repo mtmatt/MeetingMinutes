@@ -57,13 +57,17 @@ if [ "$(id -u)" = 0 ] && [ "$owner" != root ] && [ "$owner" != UNKNOWN ] && id -
   q_group=$(printf '%q' "$group")
   q_owner=$(printf '%q' "$owner")
   q_restart=$(printf '%q' "$PROJECT_DIR/scripts/restart.sh")
-  deploy_cmd="install -o root -g $q_group -m 640 $q_stage/server.key $q_dir/.server.key.tmp && mv -f $q_dir/.server.key.tmp $q_dir/server.key && install -o root -g $q_group -m 640 $q_stage/server.crt $q_dir/.server.crt.tmp && mv -f $q_dir/.server.crt.tmp $q_dir/server.crt"
+  # Use absolute paths (`type -P` ignores shell functions): acme.sh runs --reloadcmd
+  # via `eval` in its own shell, where its `install()` function shadows `/usr/bin/install`.
+  install_bin=$(type -P install)
+  mv_bin=$(type -P mv)
+  deploy_cmd="$install_bin -o root -g $q_group -m 640 $q_stage/server.key $q_dir/.server.key.tmp && $mv_bin -f $q_dir/.server.key.tmp $q_dir/server.key && $install_bin -o root -g $q_group -m 640 $q_stage/server.crt $q_dir/.server.crt.tmp && $mv_bin -f $q_dir/.server.crt.tmp $q_dir/server.crt"
   # Never execute a script writable by $owner as root: restart systemd directly,
   # or drop privileges to $owner first for tmux mode.
-  if [ -f /etc/systemd/system/meetingminutes-web.service ] && command -v systemctl >/dev/null 2>&1; then
-    reload="$deploy_cmd && $(command -v systemctl) restart meetingminutes-web.service"
+  if [ -f /etc/systemd/system/meetingminutes-web.service ] && systemctl_bin=$(type -P systemctl); then
+    reload="$deploy_cmd && $systemctl_bin restart meetingminutes-web.service"
   else
-    reload="$deploy_cmd && runuser -l $q_owner -c $(printf '%q' "$q_restart web")"
+    reload="$deploy_cmd && $(type -P runuser) -l $q_owner -c $(printf '%q' "$q_restart web")"
   fi
 else
   chmod 700 "$dir"
