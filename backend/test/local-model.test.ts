@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import type { Server } from "bun";
 import { chunkTranscript, cleanModelOutput, contextBudget, estimateTokens } from "../src/services/localSummary";
-import { chat, openaiUrl } from "../src/services/llm";
+import { chat, modelInfo, openaiUrl } from "../src/services/llm";
+import { normalizeGeminiBaseUrl } from "../src/services/summaryApis";
 import { hasSimplified, toTaiwanTraditional } from "../src/services/zhTW";
 import { Client, adminClient, memberClient, waitFor, worker } from "./helpers";
 
@@ -521,6 +522,163 @@ describe("summaries with a local model", () => {
       expect(call.body.chat_template_kwargs).toBeUndefined();
     } finally {
       api.server.stop(true);
+    }
+  });
+
+  test("Google Gemini uses its /v1beta/openai chat path, native model metadata, and Google error shapes", async () => {
+    const requests: Recorded[] = [];
+    const gemini = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const body: any = req.method === "POST" ? await req.json().catch(() => null) : null;
+        requests.push({ path: url.pathname, body, headers: req.headers });
+        if (url.pathname === "/v1beta/models/gemini-2.5-flash") {
+          if (req.headers.get("x-goog-api-key") !== "test-gemini-key-0123456789") {
+            return Response.json(
+              { error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT" } },
+              { status: 400 },
+            );
+          }
+          return Response.json({
+            name: "models/gemini-2.5-flash",
+            inputTokenLimit: 1_048_576,
+            outputTokenLimit: 65_536,
+            thinking: true,
+          });
+        }
+        if (url.pathname === "/v1beta/models/gemini-nope") {
+          return Response.json({ error: { code: 404, message: "models/gemini-nope is not found for API version v1beta.", status: "NOT_FOUND" } }, { status: 404 });
+        }
+        if (url.pathname === "/v1beta/openai/chat/completions") {
+          if (req.headers.get("authorization") !== "Bearer test-gemini-key-0123456789") {
+            return Response.json(
+              [{ error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT" } }],
+              { status: 400 },
+            );
+          }
+          const user: string = body.messages.at(-1).content;
+          if (user === "FILTERED") {
+            const sse = `data: ${JSON.stringify({ model: body.model, choices: [{ delta: {}, finish_reason: "content_filter" }] })}\n\ndata: [DONE]\n\n`;
+            return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+          }
+          if (user === "HIDDEN_THINK") {
+            const sse =
+              `data: ${JSON.stringify({ model: body.model, choices: [{ delta: {}, finish_reason: "length" }], usage: { prompt_tokens: 500, completion_tokens: 4000 } })}\n\ndata: [DONE]\n\n`;
+            return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+          }
+          const sse = [
+            { model: body.model, choices: [{ delta: { content: "# Gemini Minutes\n\n" } }] },
+            { model: body.model, choices: [{ delta: { content: "- Shipped [00:00:04]" }, finish_reason: "stop" }] },
+            { model: body.model, choices: [], usage: { prompt_tokens: 700, completion_tokens: 40 } },
+          ]
+            .map((e) => `data: ${JSON.stringify(e)}\n\n`)
+            .join("");
+          return new Response(sse + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    try {
+      const base = {
+        api: "openai" as const,
+        provider: "gemini" as const,
+        apiKey: "test-gemini-key-0123456789",
+        baseUrl: `http://127.0.0.1:${gemini.port}/v1beta/openai`,
+        model: "gemini-2.5-flash",
+        contextTokens: 128000,
+        think: true,
+        keepAliveSec: 0,
+      };
+      // Model metadata comes from /v1beta/models/{id} with x-goog-api-key (not Bearer), and reports exact token limits.
+      const info = await modelInfo(base);
+      expect(info).toEqual({ contextLength: 1_048_576, maxOutputTokens: 65_536, thinking: true });
+      expect(requests.at(-1)!.headers.get("authorization")).toBeNull();
+      expect(requests.at(-1)!.headers.get("x-goog-api-key")).toBe("test-gemini-key-0123456789");
+
+      // A "models/" prefix works in both modelInfo and chat.
+      expect(await modelInfo({ ...base, model: "models/gemini-2.5-flash" })).toEqual(info);
+
+      // Unknown model and HTTP 400 invalid API key are reported clearly.
+      await expect(modelInfo({ ...base, model: "gemini-nope" })).rejects.toThrow('"gemini-nope" is not available from Google Gemini');
+      await expect(modelInfo({ ...base, apiKey: "wrong" })).rejects.toThrow("GEMINI_API_KEY or GOOGLE_API_KEY");
+
+      // Chat hits /v1beta/openai/chat/completions (not /v1beta/openai/v1/chat/completions).
+      const r = await chat({ ...base, model: "models/gemini-2.5-flash" }, [{ role: "system", content: "s" }, { role: "user", content: "u" }], {
+        numCtx: 128000,
+        maxTokens: 4000,
+        keepAliveSec: 0,
+        sendThink: false,
+      });
+      expect(r.text).toBe("# Gemini Minutes\n\n- Shipped [00:00:04]");
+      expect(r.promptTokens).toBe(700);
+      expect(r.outputTokens).toBe(40);
+      const call = requests.find((x) => x.path === "/v1beta/openai/chat/completions")!;
+      expect(call).toBeDefined();
+      expect(call.body.model).toBe("gemini-2.5-flash");
+      expect(call.body.max_tokens).toBe(4000);
+      expect(call.body.chat_template_kwargs).toBeUndefined();
+      expect(requests.some((x) => x.path.includes("/openai/v1/"))).toBe(false);
+
+      // Array-wrapped Google error JSON & HTTP 400 invalid key during chat.
+      await expect(
+        chat({ ...base, apiKey: "wrong" }, [{ role: "user", content: "u" }], { numCtx: 128000, maxTokens: 4000, keepAliveSec: 0, sendThink: false }),
+      ).rejects.toThrow("Google Gemini rejected the API key (GEMINI_API_KEY or GOOGLE_API_KEY in the server's .env): API key not valid");
+
+      // Content filter refusal and hidden-reasoning truncation.
+      await expect(
+        chat(base, [{ role: "user", content: "FILTERED" }], { numCtx: 128000, maxTokens: 4000, keepAliveSec: 0, sendThink: false }),
+      ).rejects.toThrow("Google Gemini declined to write this summary");
+      const hidden = await chat(base, [{ role: "user", content: "HIDDEN_THINK" }], { numCtx: 128000, maxTokens: 4000, keepAliveSec: 0, sendThink: false });
+      expect(hidden.truncated).toBe(true);
+      expect(hidden.stoppedInReasoning).toBe(true);
+
+      // GEMINI_BASE_URL normalization accepts bare worker origin, /v1beta, /v1beta/openai, or full chat path.
+      expect(normalizeGeminiBaseUrl("https://proxy.example.workers.dev")).toBe("https://proxy.example.workers.dev/v1beta/openai");
+      expect(normalizeGeminiBaseUrl("https://proxy.example.workers.dev/v1beta/")).toBe("https://proxy.example.workers.dev/v1beta/openai");
+      expect(normalizeGeminiBaseUrl("https://proxy.example.workers.dev/v1beta/openai/")).toBe("https://proxy.example.workers.dev/v1beta/openai");
+      expect(normalizeGeminiBaseUrl("https://proxy.example.workers.dev/v1beta/openai/chat/completions")).toBe("https://proxy.example.workers.dev/v1beta/openai");
+      expect(() => normalizeGeminiBaseUrl("ftp://proxy.example.workers.dev")).toThrow("GEMINI_BASE_URL");
+
+      // End-to-end summary and admin probe through GEMINI_BASE_URL (e.g. a Cloudflare Workers reverse proxy).
+      const prevKey = process.env.GEMINI_API_KEY;
+      const prevBase = process.env.GEMINI_BASE_URL;
+      process.env.GEMINI_API_KEY = "test-gemini-key-0123456789";
+      process.env.GEMINI_BASE_URL = `http://127.0.0.1:${gemini.port}`;
+      try {
+        const admin = await adminClient();
+        const saved = (await (await admin.req("PUT", "/api/admin/summarizer", {
+          json: { ...local(ollama.url), provider: "api", api: { provider: "gemini", model: "gemini-2.5-flash", contextTokens: 128000 } },
+        })).json()) as any;
+        expect(saved.apiKeys.gemini).toBe(true);
+        expect(saved.apiProviders.gemini.host).toBe(`127.0.0.1:${gemini.port}`);
+        const state = (await (await admin.get("/api/auth/state")).json()) as any;
+        expect(state.summarizer).toEqual({
+          provider: "api",
+          vendor: "gemini",
+          model: "gemini-2.5-flash",
+          onServer: false,
+          host: `127.0.0.1:${gemini.port}`,
+          vision: true,
+        });
+        const probe = (await (await admin.post("/api/admin/summarizer/probe-api", { provider: "gemini", model: "gemini-2.5-flash" })).json()) as any;
+        expect(probe).toEqual({ ok: true, keyConfigured: true, contextLength: 1_048_576, maxOutputTokens: 65_536 });
+
+        const id = await readyMeeting(admin, SHORT);
+        const s = await summarize(admin, id, "Write minutes.", "en");
+        expect(s.status).toBe("done");
+        expect(s.provider).toBe("api");
+        expect(s.model).toBe("gemini-2.5-flash");
+        expect(s.content).toBe("# Gemini Minutes\n\n- Shipped [00:00:04]");
+        expect(s.usage).toMatchObject({ input_tokens: 700, output_tokens: 40 });
+      } finally {
+        if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = prevKey;
+        if (prevBase === undefined) delete process.env.GEMINI_BASE_URL;
+        else process.env.GEMINI_BASE_URL = prevBase;
+      }
+    } finally {
+      gemini.stop(true);
     }
   });
 

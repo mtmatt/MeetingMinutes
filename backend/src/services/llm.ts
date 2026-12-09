@@ -151,13 +151,26 @@ function unreachable(s: ChatTarget, e: unknown): LlmError {
 async function errorText(res: Response): Promise<string> {
   const raw = await res.text().catch(() => "");
   try {
-    const j = JSON.parse(raw);
-    const m = typeof j.error === "string" ? j.error : (j.error?.message ?? j.message ?? j.detail);
+    const parsed = JSON.parse(raw);
+    const j = Array.isArray(parsed) ? parsed[0] : parsed;
+    const m = typeof j?.error === "string" ? j.error : (j?.error?.message ?? j?.message ?? j?.detail);
     if (typeof m === "string" && m) return m.slice(0, 500);
   } catch {
     /* not JSON */
   }
   return raw.trim().slice(0, 500) || `HTTP ${res.status}`;
+}
+
+function isKeyRejection(s: ChatTarget, status: number | undefined, message: string): boolean {
+  if (!s.provider) return false;
+  if (status === 401 || status === 403) return true;
+  // Google Gemini returns HTTP 400 for invalid API keys ("API key not valid" / "Please pass a valid API key").
+  return s.provider === "gemini" && status === 400 && /api key/i.test(message);
+}
+
+function keyRejected(s: ChatTarget, detail: string, status?: number): LlmError {
+  const key = PROVIDER_INFO[s.provider!].keyVariables.join(" or ");
+  return new LlmError(`${who(s)} rejected the API key (${key} in the server's .env): ${detail}`, status);
 }
 
 async function post(s: ChatTarget, url: string, body: unknown, signal?: AbortSignal): Promise<Response> {
@@ -182,7 +195,7 @@ async function post(s: ChatTarget, url: string, body: unknown, signal?: AbortSig
   }
 }
 
-async function getJson<T>(s: ChatTarget, url: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+async function getJson<T>(s: ChatTarget, url: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
   if (!s.provider) {
     try {
       await assertSafeHost(url, { allowLoopback: true });
@@ -194,7 +207,7 @@ async function getJson<T>(s: ChatTarget, url: string, init: { method?: string; b
   try {
     res = await fetch(url, {
       method: init.method ?? "GET",
-      headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...apiKeyHeaders(s) },
+      headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers ?? apiKeyHeaders(s)) },
       body: init.body ? JSON.stringify(init.body) : undefined,
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       redirect: "error",
@@ -286,7 +299,7 @@ async function chatOllama(s: ChatTarget, messages: ChatMessage[], o: ChatOptions
 
 async function chatOpenAI(s: ChatTarget, messages: ChatMessage[], o: ChatOptions): Promise<ChatResult> {
   const body: Record<string, unknown> = {
-    model: s.model,
+    model: s.provider === "gemini" ? s.model.replace(/^models\//, "") : s.model,
     messages: openaiMessages(messages),
     stream: true,
     stream_options: { include_usage: true },
@@ -298,9 +311,14 @@ async function chatOpenAI(s: ChatTarget, messages: ChatMessage[], o: ChatOptions
   // DeepSeek and some NVIDIA-hosted models use thinking. Unused keys are ignored
   // by those servers, but hosted APIs (OpenAI) refuse unknown fields.
   if (!s.provider) body.chat_template_kwargs = { enable_thinking: s.think, thinking: s.think };
-  const res = await post(s, openaiUrl(s.baseUrl, "/chat/completions"), body, o.signal);
+  const url = s.provider ? `${s.baseUrl}/chat/completions` : openaiUrl(s.baseUrl, "/chat/completions");
+  const res = await post(s, url, body, o.signal);
   if (res.status === 404) throw modelMissing(s, await errorText(res));
-  if (!res.ok) throw new LlmError(`${capital(who(s))} answered: ${await errorText(res)}`, res.status);
+  if (!res.ok) {
+    const detail = await errorText(res);
+    if (isKeyRejection(s, res.status, detail)) throw keyRejected(s, detail, res.status);
+    throw new LlmError(`${capital(who(s))} answered: ${detail}`, res.status);
+  }
 
   let text = "";
   let reasoning = 0;
@@ -319,7 +337,7 @@ async function chatOpenAI(s: ChatTarget, messages: ChatMessage[], o: ChatOptions
       } catch {
         continue;
       }
-      if (ev.error) throw new LlmError(`The local model failed: ${String(ev.error.message ?? ev.error).slice(0, 500)}`);
+      if (ev.error) throw new LlmError(`${capital(who(s))} failed: ${String(ev.error.message ?? ev.error).slice(0, 500)}`);
       const choice = ev.choices?.[0];
       // Reasoning arrives separately (delta.reasoning_content) and is not part of the summary.
       if (typeof choice?.delta?.content === "string") text += choice.delta.content;
@@ -335,7 +353,20 @@ async function chatOpenAI(s: ChatTarget, messages: ChatMessage[], o: ChatOptions
     if (o.signal?.aborted) throw new LlmError("Canceled.");
     throw e instanceof LlmError ? e : new LlmError(`The connection to ${who(s)} was lost: ${(e as Error).message}`);
   }
-  return { text, model, promptTokens, outputTokens, truncated: finish === "length", ...reasoningOf(text, reasoning) };
+  if (finish === "content_filter" && text.trim() === "") {
+    throw new LlmError(`${capital(who(s))} declined to write this summary (content filter). Try another model in Admin → Summary model.`);
+  }
+  const truncated = finish === "length";
+  const r = reasoningOf(text, reasoning);
+  return {
+    text,
+    model,
+    promptTokens,
+    outputTokens,
+    truncated,
+    reasoningChars: r.reasoningChars,
+    stoppedInReasoning: r.stoppedInReasoning || (truncated && text.trim() === "" && (outputTokens ?? 0) > 0),
+  };
 }
 
 /** How much of an answer was reasoning, counting <think> blocks left in the text by servers without a reasoning parser. */
@@ -442,9 +473,31 @@ async function anthropicModelInfo(s: ChatTarget): Promise<ModelInfo> {
   }
 }
 
+async function geminiModelInfo(s: ChatTarget): Promise<ModelInfo> {
+  if (!s.apiKey) throw new LlmError("Set GEMINI_API_KEY or GOOGLE_API_KEY in the server's .env and restart it.");
+  const id = s.model.replace(/^models\//, "");
+  const nativeBase = s.baseUrl.replace(/\/openai$/, "");
+  let m: { inputTokenLimit?: number; outputTokenLimit?: number; thinking?: boolean };
+  try {
+    m = await getJson(s, `${nativeBase}/models/${encodeURIComponent(id)}`, { headers: { "x-goog-api-key": s.apiKey } });
+  } catch (e) {
+    if (e instanceof LlmError) {
+      if (e.status === 404) throw modelMissing(s, e.message);
+      if (isKeyRejection(s, e.status, e.message)) throw keyRejected(s, e.message, e.status);
+    }
+    throw e;
+  }
+  return {
+    contextLength: typeof m.inputTokenLimit === "number" && m.inputTokenLimit > 0 ? m.inputTokenLimit : null,
+    thinking: typeof m.thinking === "boolean" ? m.thinking : null,
+    maxOutputTokens: typeof m.outputTokenLimit === "number" && m.outputTokenLimit > 0 ? m.outputTokenLimit : null,
+  };
+}
+
 /** Context length and capabilities of the configured model, as far as the server tells. */
 export async function modelInfo(s: ChatTarget): Promise<ModelInfo> {
   if (s.api === "anthropic") return anthropicModelInfo(s);
+  if (s.provider === "gemini") return geminiModelInfo(s);
   if (s.api === "ollama") {
     let show: { capabilities?: string[]; model_info?: Record<string, unknown> };
     try {
@@ -464,14 +517,10 @@ export async function modelInfo(s: ChatTarget): Promise<ModelInfo> {
   try {
     list = await getJson(s, s.provider ? `${s.baseUrl}/models` : openaiUrl(s.baseUrl, "/models"));
   } catch (e) {
-    if (e instanceof LlmError && (e.status === 401 || e.status === 403) && s.provider) {
-      const key = PROVIDER_INFO[s.provider].keyVariables.join(" or ");
-      throw new LlmError(`${who(s)} rejected the API key (${key} in the server's .env): ${e.message}`, e.status);
-    }
+    if (e instanceof LlmError && isKeyRejection(s, e.status, e.message)) throw keyRejected(s, e.message, e.status);
     throw e;
   }
-  // Gemini lists its models as "models/gemini-…".
-  const entry = list.data?.find((m) => m.id === s.model || m.id === `models/${s.model}`);
+  const entry = list.data?.find((m) => m.id === s.model);
   if (list.data?.length && !entry) {
     const offered = s.provider ? "" : ` the server offers ${list.data.map((m) => m.id).slice(0, 8).join(", ")}.`;
     throw modelMissing(s, offered || "it is not in the provider's model list.");

@@ -33,7 +33,7 @@ import {
 } from "../services/workerProfiles";
 import { kick, summarizerStats } from "../services/summarizer";
 import { LlmError, localModelStatus, modelInfo, pullState, startPull } from "../services/llm";
-import { API_PROVIDERS, PROVIDER_INFO, providerKey, providerKeys } from "../services/summaryApis";
+import { API_PROVIDERS, PROVIDER_INFO, providerBaseUrl, providerHost, providerKey, providerKeys } from "../services/summaryApis";
 import {
   defaultSummarySettings,
   apiSettingsSchema,
@@ -295,8 +295,8 @@ function summarizerState() {
     apiKeys: providerKeys(),
     apiProviders: Object.fromEntries(
       API_PROVIDERS.map((p) => {
-        const { label, keyVariables, host, defaultModel } = PROVIDER_INFO[p];
-        return [p, { label, keyVariables, host, defaultModel }];
+        const { label, keyVariables, defaultModel } = PROVIDER_INFO[p];
+        return [p, { label, keyVariables, host: providerHost(p), defaultModel }];
       }),
     ),
   };
@@ -358,7 +358,7 @@ adminRoutes.post("/summarizer/probe-api", async (c) => {
       api: input.provider === "anthropic" ? "anthropic" : "openai",
       provider: input.provider,
       apiKey,
-      baseUrl: info.baseUrl,
+      baseUrl: providerBaseUrl(input.provider),
       model: input.model,
       contextTokens: summarySettings().api.contextTokens,
       think: true,

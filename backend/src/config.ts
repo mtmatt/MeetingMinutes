@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
+import { normalizeGeminiBaseUrl } from "./services/summaryApis";
 
 /** Repository root (backend/src/config.ts -> ../..). */
 export const REPO_ROOT = resolve(import.meta.dir, "..", "..");
@@ -349,6 +350,8 @@ export const config = {
     apiContextTokens: Math.round(num("SUMMARY_API_CONTEXT_TOKENS", 128_000, 8192, 2_000_000)),
     /** Summaries written at once with a hosted model. */
     apiConcurrency: Math.max(1, int("SUMMARY_API_CONCURRENCY", 2)),
+    /** Optional reverse-proxy URL for Google Gemini (e.g. a Cloudflare Worker when the server's IP is GeoIP-blocked). */
+    geminiBaseUrl: str("GEMINI_BASE_URL", "").trim() ? normalizeGeminiBaseUrl(str("GEMINI_BASE_URL", "")) : "",
   },
   /**
    * Where speech is recognised. These are the defaults; an administrator can

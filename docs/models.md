@@ -154,7 +154,7 @@ Each provider has a fixed address; only the model is chosen on the page, so a sa
 | Anthropic     | `ANTHROPIC_API_KEY`                  | api.anthropic.com (official SDK)  | `claude-haiku-5-5`           |
 | OpenAI        | `OPENAI_API_KEY`                     | api.openai.com                    | `gpt-5-mini`                 |
 | OpenRouter    | `OPENROUTER_API_KEY`                 | openrouter.ai                     | `anthropic/claude-haiku-4.5` |
-| Google Gemini | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | generativelanguage.googleapis.com | `gemini-2.5-flash`           |
+| Google Gemini | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | generativelanguage.googleapis.com (`GEMINI_BASE_URL` overrides) | `gemini-2.5-flash`           |
 
 Claude is called through Anthropic's official SDK, which retries rate limits and overload itself; Anthropic reports each model's context window and longest answer, so a long meeting is read in parts only when it really exceeds them. The others use their OpenAI-compatible Chat Completions endpoints, with `SUMMARY_API_CONTEXT_TOKENS` (128K) as the window when the provider does not report one. A model that declines a request is reported as such. Up to `SUMMARY_API_CONCURRENCY` (2) summaries are written at once.
 

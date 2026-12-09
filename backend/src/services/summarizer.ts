@@ -5,7 +5,7 @@ import type { MeetingRow, OutputLanguage, SegmentRow, SpeakerRow, SummaryRequest
 import { LlmError, type ChatTarget } from "./llm";
 import { estimateTokens, summarizeLocally } from "./localSummary";
 import { chargeSummary } from "./credits";
-import { PROVIDER_INFO, providerKey, providerKeyValues } from "./summaryApis";
+import { PROVIDER_INFO, providerBaseUrl, providerKey, providerKeyValues } from "./summaryApis";
 import { publish } from "./events";
 import { currentSpeakerNames, parseNameMap, reconcileSpeakerNames, type NameMap } from "./speakerNames";
 import { summarySettings, summaryVision, type SummarySettings } from "./summarySettings";
@@ -264,12 +264,11 @@ export function containsSecret(text: string, secrets = serverSecrets()): boolean
 export function chatTarget(settings: SummarySettings): ChatTarget {
   if (settings.provider === "local") return settings.local;
   const { provider, model, contextTokens } = settings.api;
-  const info = PROVIDER_INFO[provider];
   return {
     api: provider === "anthropic" ? "anthropic" : "openai",
     provider,
     apiKey: providerKey(provider) ?? undefined,
-    baseUrl: info.baseUrl,
+    baseUrl: providerBaseUrl(provider),
     model,
     contextTokens,
     // Hosted models may reason before answering, from the same token budget:

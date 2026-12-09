@@ -3,10 +3,11 @@ import Anthropic from "@anthropic-ai/sdk";
 /**
  * Hosted models that can write summaries, besides a model on this machine.
  *
- * Each has a fixed address: only the model name is chosen on the admin page,
- * so a saved setting can never send a transcript (or the key) anywhere else.
- * Keys are read from the server's environment, never stored in the database
- * and never sent to the browser; the admin page only learns whether one is set.
+ * Each has a fixed address from the server's configuration (never chosen on
+ * the admin page), so a saved setting can never send a transcript (or the key)
+ * anywhere else. Keys are read from the server's environment, never stored in
+ * the database and never sent to the browser; the admin page only learns
+ * whether one is set.
  */
 
 export const API_PROVIDERS = ["anthropic", "openai", "openrouter", "gemini"] as const;
@@ -60,6 +61,48 @@ export const PROVIDER_INFO: Record<ApiProvider, ProviderInfo> = {
     tokenParam: "max_tokens",
   },
 };
+
+/**
+ * Normalize a custom GEMINI_BASE_URL (e.g. a Cloudflare Workers reverse proxy
+ * when Google's GeoIP blocks the server's IP) to the OpenAI-compatible base
+ * ending in /v1beta/openai.
+ */
+export function normalizeGeminiBaseUrl(raw: string): string {
+  const trimmed = raw
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/(chat\/completions|completions|models)$/i, "")
+    .replace(/\/+$/, "");
+  let u: URL;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    throw new Error(`GEMINI_BASE_URL must be an http:// or https:// URL, got "${raw}".`);
+  }
+  if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password || u.search || u.hash) {
+    throw new Error(`GEMINI_BASE_URL must be a plain http:// or https:// URL without credentials or query, got "${raw}".`);
+  }
+  if (/\/v1beta\/openai$/i.test(trimmed)) return trimmed.replace(/\/v1beta\/openai$/i, "/v1beta/openai");
+  if (/\/v1beta$/i.test(trimmed)) return `${trimmed.replace(/\/v1beta$/i, "/v1beta")}/openai`;
+  return `${trimmed}/v1beta/openai`;
+}
+
+/** The provider's effective API base URL (honoring GEMINI_BASE_URL from .env when set). */
+export function providerBaseUrl(provider: ApiProvider): string {
+  if (provider === "gemini") {
+    const custom = process.env.GEMINI_BASE_URL?.trim();
+    if (custom) return normalizeGeminiBaseUrl(custom);
+  }
+  return PROVIDER_INFO[provider].baseUrl;
+}
+
+/** The host transcripts are sent to for this provider (shown in privacy notes and admin UI). */
+export function providerHost(provider: ApiProvider): string {
+  if (provider === "gemini" && process.env.GEMINI_BASE_URL?.trim()) {
+    return new URL(providerBaseUrl("gemini")).host;
+  }
+  return PROVIDER_INFO[provider].host;
+}
 
 /** The provider's key from the environment, or null. */
 export function providerKey(provider: ApiProvider): string | null {

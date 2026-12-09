@@ -4,7 +4,7 @@ import { z } from "zod";
 import { config } from "../config";
 import { parseJson } from "../lib/util";
 import type { SummaryProvider } from "../types";
-import { API_PROVIDERS, PROVIDER_INFO, type ApiProvider } from "./summaryApis";
+import { API_PROVIDERS, PROVIDER_INFO, providerHost, type ApiProvider } from "./summaryApis";
 import { deleteSetting, readSetting, settingMeta, writeSetting } from "./settingsStore";
 
 /**
@@ -231,7 +231,7 @@ export function publicSummarizerInfo(s: SummarySettings = summarySettings()): {
   vision: boolean;
 } {
   if (s.provider === "api") {
-    return { provider: "api", vendor: s.api.provider, model: s.api.model, onServer: false, host: PROVIDER_INFO[s.api.provider].host, vision: true };
+    return { provider: "api", vendor: s.api.provider, model: s.api.model, onServer: false, host: providerHost(s.api.provider), vision: true };
   }
   const onServer = isLoopbackUrl(s.local.baseUrl);
   return { provider: "local", vendor: null, model: s.local.model, onServer, host: onServer ? null : new URL(s.local.baseUrl).host, vision: s.local.vision };
