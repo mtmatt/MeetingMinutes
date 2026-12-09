@@ -42,6 +42,13 @@ export function publishAll(event: AppEvent): void {
   for (const userId of [...listeners.keys()]) publish(userId, event);
 }
 
+/** Maximum simultaneous SSE streams per signed-in user (prevents FD/SQLite exhaustion). */
+export const MAX_SSE_PER_USER = 16;
+
+export function userListenerCount(userId: string): number {
+  return listeners.get(userId)?.size ?? 0;
+}
+
 export function listenerCount(): number {
   let n = 0;
   for (const s of listeners.values()) n += s.size;

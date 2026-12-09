@@ -147,11 +147,13 @@ export function isForbiddenIp(raw: string): boolean {
   const host = normalizeIp(raw);
   return (
     /^169\.254\./.test(host) ||
+    host === "100.100.100.200" ||
     /^0+(?:\.\d{1,3}){0,3}$/.test(host) ||
     host === "::" ||
     /^(?:0{1,4}:){7}0{1,4}$/.test(host) ||
     /^fe[89ab][0-9a-f]?:/.test(host) ||
-    host === "fd00:ec2::254"
+    host === "fd00:ec2::254" ||
+    /^fd00:0*ec2:(?:0+:){4}0*254$/.test(host)
   );
 }
 
@@ -159,6 +161,17 @@ export function isForbiddenIp(raw: string): boolean {
 export function isLoopbackIp(raw: string): boolean {
   const host = normalizeIp(raw);
   return host === "::1" || /^(?:0{1,4}:){7}0{0,3}1$/.test(host) || /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+/** True for private/internal non-loopback addresses (RFC 1918, CGNAT 100.64/10, IPv6 ULA fc00::/7). */
+export function isPrivateIp(raw: string): boolean {
+  const host = normalizeIp(raw);
+  if (isIP(host) === 4) {
+    const [x, y] = host.split(".").map(Number) as [number, number];
+    return x === 10 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168) || (x === 100 && y >= 64 && y <= 127);
+  }
+  if (isIP(host) === 6) return /^f[cd][0-9a-f]{0,2}:/.test(host);
+  return false;
 }
 
 /**
@@ -173,6 +186,8 @@ export function isForbiddenHost(url: string): boolean {
       isForbiddenIp(host) ||
       host === "metadata" ||
       host === "instance-data" ||
+      host === "metadata.goog" ||
+      host.endsWith(".metadata.goog") ||
       host === "metadata.google.internal" ||
       host.endsWith(".metadata.google.internal")
     );
@@ -191,30 +206,65 @@ export function isLoopbackUrl(url: string): boolean {
   }
 }
 
+/** True when the URL hostname is a literal private network IP address (RFC 1918 / CGNAT / ULA). */
+export function isPrivateUrl(url: string): boolean {
+  try {
+    return isPrivateIp(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export interface SafeHostOptions {
+  allowLoopback?: boolean;
+  /** Default true (local model servers may live on a LAN box); false for public webhook targets like wake URLs. */
+  allowPrivate?: boolean;
+  resolve?: (host: string) => Promise<string[]>;
+}
+
+export interface ResolvedAddress {
+  address: string;
+  family: 4 | 6;
+}
+
+/**
+ * Resolve and validate every IP address a URL's hostname maps to. Fails closed
+ * on DNS errors and returns the validated addresses so callers can pin the
+ * outbound socket to them (preventing DNS rebinding TOCTOU).
+ */
+export async function resolveSafeAddresses(url: string, opts: SafeHostOptions = {}): Promise<ResolvedAddress[]> {
+  if (isForbiddenHost(url)) throw new Error("Refused: forbidden target address.");
+  const allowLoopback = opts.allowLoopback ?? false;
+  const allowPrivate = opts.allowPrivate ?? true;
+  if (!allowLoopback && isLoopbackUrl(url)) throw new Error("Refused: target address points to this machine.");
+  if (!allowPrivate && isPrivateUrl(url)) throw new Error("Refused: target address points to a private network.");
+  const host = normalizeIp(new URL(url).hostname);
+  const literalFamily = isIP(host);
+  if (literalFamily) return [{ address: host, family: literalFamily === 6 ? 6 : 4 }];
+  let raw: ResolvedAddress[];
+  try {
+    raw = opts.resolve
+      ? (await opts.resolve(host)).map((a) => ({ address: a, family: isIP(normalizeIp(a)) === 6 ? 6 : 4 }))
+      : (await lookup(host, { all: true })).map((a) => ({ address: a.address, family: a.family === 6 ? 6 : 4 }));
+  } catch {
+    throw new Error("Refused: could not resolve target host.");
+  }
+  if (!raw.length) throw new Error("Refused: could not resolve target host.");
+  for (const { address } of raw) {
+    if (isForbiddenIp(address)) throw new Error("Refused: host resolves to a forbidden network address.");
+    if (!allowLoopback && isLoopbackIp(address)) throw new Error("Refused: host resolves to this machine.");
+    if (!allowPrivate && !isLoopbackIp(address) && isPrivateIp(address)) throw new Error("Refused: host resolves to a private network address.");
+  }
+  return raw;
+}
+
 /**
  * Verify a URL and the IP addresses its hostname resolves to before making an
  * outbound request, blocking DNS names that point to cloud metadata, link-local,
- * or (when disallowed) loopback addresses.
+ * or (when disallowed) loopback/private addresses.
  */
-export async function assertSafeHost(
-  url: string,
-  opts: { allowLoopback?: boolean; resolve?: (host: string) => Promise<string[]> } = {},
-): Promise<void> {
-  if (isForbiddenHost(url)) throw new Error("Refused: forbidden target address.");
-  if (!opts.allowLoopback && isLoopbackUrl(url)) throw new Error("Refused: target address points to this machine.");
-  const host = normalizeIp(new URL(url).hostname);
-  if (isIP(host)) return;
-  let addrs: string[];
-  try {
-    addrs = opts.resolve ? await opts.resolve(host) : (await lookup(host, { all: true })).map((a) => a.address);
-  } catch {
-    // Let the caller's fetch report an unreachable/unresolvable host normally.
-    return;
-  }
-  for (const addr of addrs) {
-    if (isForbiddenIp(addr)) throw new Error("Refused: host resolves to a forbidden network address.");
-    if (!opts.allowLoopback && isLoopbackIp(addr)) throw new Error("Refused: host resolves to this machine.");
-  }
+export async function assertSafeHost(url: string, opts: SafeHostOptions = {}): Promise<void> {
+  await resolveSafeAddresses(url, opts);
 }
 
 /** What people starting a summary are told about where it is written. */

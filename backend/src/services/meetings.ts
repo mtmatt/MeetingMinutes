@@ -100,19 +100,32 @@ function incomingPath(meetingId: string, jobId: string, name: IncomingName): str
   return join(meetingDir(meetingId), `incoming-${jobId}-${name}`);
 }
 
-/** Append a chunk at `offset` (which must be what has arrived so far, so an interrupted upload resumes). */
+const incomingLocks = new Map<string, Promise<unknown>>();
+
+/** Append a chunk at `offset` (serialized per job file so concurrent PUTs cannot interleave). */
 export async function writeIncoming(job: JobRow, name: IncomingName, offset: number, chunk: Uint8Array) {
-  const path = incomingPath(job.meeting_id, job.id, name);
-  const have = existsSync(path) ? statSync(path).size : 0;
-  if (offset !== have) return { error: "Offset mismatch.", received: have };
-  if (offset + chunk.byteLength > INCOMING_FILES[name]) return { error: "The file is too large.", received: have };
-  const fh = await open(path, offset === 0 ? "w" : "r+");
-  try {
-    await fh.write(chunk, 0, chunk.byteLength, offset);
-  } finally {
-    await fh.close();
-  }
-  return { received: offset + chunk.byteLength };
+  const lockKey = `${job.id}:${name}`;
+  const prev = incomingLocks.get(lockKey) ?? Promise.resolve();
+  const run = prev
+    .catch(() => {})
+    .then(async () => {
+      const path = incomingPath(job.meeting_id, job.id, name);
+      const have = existsSync(path) ? statSync(path).size : 0;
+      if (offset !== have) return { error: "Offset mismatch.", received: have };
+      if (offset + chunk.byteLength > INCOMING_FILES[name]) return { error: "The file is too large.", received: have };
+      const fh = await open(path, offset === 0 ? "w" : "r+");
+      try {
+        await fh.write(chunk, 0, chunk.byteLength, offset);
+      } finally {
+        await fh.close();
+      }
+      return { received: offset + chunk.byteLength };
+    });
+  const tracked = run.finally(() => {
+    if (incomingLocks.get(lockKey) === tracked) incomingLocks.delete(lockKey);
+  });
+  incomingLocks.set(lockKey, tracked);
+  return run;
 }
 
 /** Put a remote worker's files in place for the job that completes (a waveform must be JSON). */

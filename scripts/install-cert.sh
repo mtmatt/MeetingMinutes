@@ -20,10 +20,14 @@
 # Run it again after moving the project: acme.sh keeps the old paths otherwise.
 set -euo pipefail
 
-PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
 domain="${1:-}"
 if [ -z "$domain" ]; then
   echo "usage: scripts/install-cert.sh <domain>" >&2
+  exit 2
+fi
+if [[ ! "$domain" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  echo "invalid domain name: $domain" >&2
   exit 2
 fi
 
@@ -33,21 +37,44 @@ acme="$(command -v acme.sh || true)"
 
 dir="$PROJECT_DIR/data/tls"
 mkdir -p "$dir"
-chmod 700 "$dir"
 umask 077
 
-reload="$PROJECT_DIR/scripts/restart.sh web"
-owner=$(stat -c %U "$PROJECT_DIR")
-if [ "$(id -u)" = 0 ] && [ "$owner" != root ] && id -u "$owner" >/dev/null 2>&1; then
+owner=$(stat -c %U "$PROJECT_DIR" 2>/dev/null || echo root)
+if [ "$(id -u)" = 0 ] && [ "$owner" != root ] && [ "$owner" != UNKNOWN ] && id -u "$owner" >/dev/null 2>&1; then
   group=$(id -gn "$owner")
-  # acme.sh writes the files as root (the key readable by root only): hand them over first.
-  reload="chown $owner:$group '$dir/server.key' '$dir/server.crt' && $reload"
-  chown "$owner:$group" "$dir"
+  # Keep data/tls owned by root:$group (0750) so the service user can read the
+  # certificate and key (0640) but can never replace them with symlinks. Stage
+  # acme.sh's writes in root's own directory, then install atomically on reload.
+  chown root:"$group" "$dir"
+  chmod 750 "$dir"
+  stage="$HOME/.acme.sh/meetingminutes-tls/$domain"
+  mkdir -p "$stage"
+  chmod 700 "$stage"
+  key_dest="$stage/server.key"
+  crt_dest="$stage/server.crt"
+  q_stage=$(printf '%q' "$stage")
+  q_dir=$(printf '%q' "$dir")
+  q_group=$(printf '%q' "$group")
+  q_owner=$(printf '%q' "$owner")
+  q_restart=$(printf '%q' "$PROJECT_DIR/scripts/restart.sh")
+  deploy_cmd="install -o root -g $q_group -m 640 $q_stage/server.key $q_dir/.server.key.tmp && mv -f $q_dir/.server.key.tmp $q_dir/server.key && install -o root -g $q_group -m 640 $q_stage/server.crt $q_dir/.server.crt.tmp && mv -f $q_dir/.server.crt.tmp $q_dir/server.crt"
+  # Never execute a script writable by $owner as root: restart systemd directly,
+  # or drop privileges to $owner first for tmux mode.
+  if [ -f /etc/systemd/system/meetingminutes-web.service ] && command -v systemctl >/dev/null 2>&1; then
+    reload="$deploy_cmd && $(command -v systemctl) restart meetingminutes-web.service"
+  else
+    reload="$deploy_cmd && runuser -l $q_owner -c $(printf '%q' "$q_restart web")"
+  fi
+else
+  chmod 700 "$dir"
+  key_dest="$dir/server.key"
+  crt_dest="$dir/server.crt"
+  reload="$(printf '%q' "$PROJECT_DIR/scripts/restart.sh") web"
 fi
 
 "$acme" --install-cert -d "$domain" \
-  --key-file "$dir/server.key" \
-  --fullchain-file "$dir/server.crt" \
+  --key-file "$key_dest" \
+  --fullchain-file "$crt_dest" \
   --reloadcmd "$reload"
 
 cat <<EON

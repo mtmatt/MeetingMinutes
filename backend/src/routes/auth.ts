@@ -5,8 +5,8 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { config } from "../config";
 import { db, now } from "../db";
-import { requireUser } from "../auth/middleware";
-import { loginIpLimiter, loginUserLimiter, mailIpLimiter, mailToLimiter, registerLimiter, tokenLimiter } from "../auth/ratelimit";
+import { fromTrustedProxy, requireUser } from "../auth/middleware";
+import { loginIpLimiter, loginUserLimiter, mailIpLimiter, mailToLimiter, mePasswordIpLimiter, mePasswordUserLimiter, registerLimiter, tokenLimiter } from "../auth/ratelimit";
 import {
   awaitingVerification,
   consumeVerification,
@@ -160,8 +160,10 @@ authRoutes.get("/pricing", (c) => {
 });
 
 /** The address for links in mail, or 503 when the site does not know its own (PUBLIC_URL). */
-function mailBase(c: { req: { url: string } }): string {
-  const base = linkBase(c.req.url);
+function mailBase(c: any): string {
+  const proto = fromTrustedProxy(c) ? c.req.header("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase() : null;
+  const httpsHint = config.cookieSecure || proto === "https";
+  const base = linkBase(c.req.url, httpsHint);
   if (!base) httpError(503, "Set PUBLIC_URL (or ALLOWED_HOSTS) before this site can email links.", "mail_unavailable");
   return base;
 }
@@ -446,7 +448,16 @@ meRoutes.post("/email", async (c) => {
   const base = mailBase(c);
   const input = await body(c, z.object({ email: z.string().trim().max(254), password: z.string().max(1024) }), SMALL_JSON_LIMIT_BYTES);
   const user = c.get("user");
-  if (!(await verifyPassword(input.password, user.password_hash))) httpError(403, "Current password is incorrect.", "bad_credentials");
+  const ip = c.get("clientIp");
+  c.set("attemptedUser", user.username);
+  const retry = Math.max(mePasswordIpLimiter.check(ip), mePasswordUserLimiter.check(user.id));
+  if (retry > 0) httpError(429, `Too many incorrect password attempts. Try again in ${retry}s.`, "rate_limited", { retryAfter: retry });
+  if (!(await verifyPassword(input.password, user.password_hash))) {
+    mePasswordIpLimiter.hit(ip);
+    mePasswordUserLimiter.hit(user.id);
+    httpError(403, "Current password is incorrect.", "bad_credentials");
+  }
+  mePasswordUserLimiter.reset(user.id);
   const email = normalizeEmail(input.email);
   const bad = validateEmail(email);
   if (bad) httpError(422, bad, "invalid_email");
@@ -465,14 +476,23 @@ meRoutes.post("/email", async (c) => {
 });
 
 meRoutes.post("/password", async (c) => {
-  const input = await body(c, z.object({ current: z.string(), next: z.string() }), SMALL_JSON_LIMIT_BYTES);
+  const input = await body(c, z.object({ current: z.string().max(1024), next: z.string().max(1024) }), SMALL_JSON_LIMIT_BYTES);
   const user = c.get("user");
-  if (!(await verifyPassword(input.current, user.password_hash))) httpError(403, "Current password is incorrect.", "bad_credentials");
+  const ip = c.get("clientIp");
+  c.set("attemptedUser", user.username);
+  const retry = Math.max(mePasswordIpLimiter.check(ip), mePasswordUserLimiter.check(user.id));
+  if (retry > 0) httpError(429, `Too many incorrect password attempts. Try again in ${retry}s.`, "rate_limited", { retryAfter: retry });
+  if (!(await verifyPassword(input.current, user.password_hash))) {
+    mePasswordIpLimiter.hit(ip);
+    mePasswordUserLimiter.hit(user.id);
+    httpError(403, "Current password is incorrect.", "bad_credentials");
+  }
+  mePasswordUserLimiter.reset(user.id);
   const p = validatePassword(input.next);
   if (p) httpError(422, p, "weak_password");
   await setPassword(user.id, input.next);
   deleteUserSessions(user.id, c.get("session").id);
-  recordEvent("account", { ip: c.get("clientIp"), username: user.username, userId: user.id, detail: "password changed" });
+  recordEvent("account", { ip, username: user.username, userId: user.id, detail: "password changed" });
   return c.json({ ok: true });
 });
 

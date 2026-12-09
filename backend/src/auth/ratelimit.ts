@@ -52,3 +52,6 @@ export const registerLimiter = new RateLimiter(10, 60 * 60 * 1000);
 export const mailToLimiter = new RateLimiter(3, 60 * 60 * 1000);
 /** Requests that send mail, per client IP. */
 export const mailIpLimiter = new RateLimiter(20, 60 * 60 * 1000);
+/** Wrong current-password attempts on /api/me/password and /api/me/email, per IP and per account. */
+export const mePasswordIpLimiter = new RateLimiter(20, 15 * 60 * 1000);
+export const mePasswordUserLimiter = new RateLimiter(8, 15 * 60 * 1000);

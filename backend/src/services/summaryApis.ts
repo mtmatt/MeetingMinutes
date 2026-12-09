@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import Anthropic from "@anthropic-ai/sdk";
 
 /**
@@ -62,6 +63,21 @@ export const PROVIDER_INFO: Record<ApiProvider, ProviderInfo> = {
   },
 };
 
+function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.trim().replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+  return h === "localhost" || h.endsWith(".localhost") || h === "::1" || /^127(?:\.\d{1,3}){3}$/.test(h);
+}
+
+function isMetadataOrLinkLocalHost(hostname: string): boolean {
+  const h = hostname.trim().replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+  if (h === "metadata" || h === "instance-data" || h === "metadata.goog" || h.endsWith(".metadata.goog") || h === "metadata.google.internal" || h.endsWith(".metadata.google.internal")) {
+    return true;
+  }
+  const v4Mapped = /^(?:::ffff:|(?:0{1,4}:){5}ffff:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(h);
+  const ip = v4Mapped && isIP(v4Mapped[1]!) === 4 ? v4Mapped[1]! : h;
+  return /^169\.254\./.test(ip) || ip === "100.100.100.200" || /^0+(?:\.\d{1,3}){0,3}$/.test(ip) || ip === "::" || /^fe[89ab][0-9a-f]?:/.test(ip) || ip === "fd00:ec2::254";
+}
+
 /**
  * Normalize a custom GEMINI_BASE_URL (e.g. a Cloudflare Workers reverse proxy
  * when Google's GeoIP blocks the server's IP) to the OpenAI-compatible base
@@ -77,10 +93,16 @@ export function normalizeGeminiBaseUrl(raw: string): string {
   try {
     u = new URL(trimmed);
   } catch {
-    throw new Error(`GEMINI_BASE_URL must be an http:// or https:// URL, got "${raw}".`);
+    throw new Error(`GEMINI_BASE_URL must be an https:// URL (or http:// on localhost), got "${raw}".`);
   }
   if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password || u.search || u.hash) {
-    throw new Error(`GEMINI_BASE_URL must be a plain http:// or https:// URL without credentials or query, got "${raw}".`);
+    throw new Error(`GEMINI_BASE_URL must be a plain https:// URL without credentials or query, got "${raw}".`);
+  }
+  if (u.protocol === "http:" && !isLoopbackHost(u.hostname)) {
+    throw new Error(`GEMINI_BASE_URL must use https:// for remote hosts (got "${raw}").`);
+  }
+  if (isMetadataOrLinkLocalHost(u.hostname)) {
+    throw new Error(`GEMINI_BASE_URL cannot point to a forbidden metadata or link-local address (got "${raw}").`);
   }
   if (/\/v1beta\/openai$/i.test(trimmed)) return trimmed.replace(/\/v1beta\/openai$/i, "/v1beta/openai");
   if (/\/v1beta$/i.test(trimmed)) return `${trimmed.replace(/\/v1beta$/i, "/v1beta")}/openai`;

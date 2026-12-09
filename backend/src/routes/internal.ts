@@ -155,8 +155,14 @@ internalRoutes.post("/jobs/claim", async (c) => {
  * with 202 and Retry-After while it is being made; X-MM-Media says which
  * file was sent ("transfer" or "original").
  */
+function parseWorkerIdQuery(raw: string | undefined): string {
+  const parsed = workerId.safeParse(raw ?? "");
+  if (!parsed.success) httpError(422, "Invalid workerId.", "invalid_input");
+  return parsed.data;
+}
+
 internalRoutes.get("/jobs/:id/media", (c) => {
-  const id = workerId.parse(c.req.query("workerId") ?? "");
+  const id = parseWorkerIdQuery(c.req.query("workerId"));
   own(c, id);
   const job = getRunningJob(c.req.param("id"), id);
   if (!job) httpError(409, "This job is not yours, or no longer running.", "not_running");
@@ -185,7 +191,7 @@ internalRoutes.get("/jobs/:id/media", (c) => {
  * waveform), in chunks at `offset`; it is put in place when the job completes.
  */
 internalRoutes.put("/jobs/:id/files/:name", async (c) => {
-  const id = workerId.parse(c.req.query("workerId") ?? "");
+  const id = parseWorkerIdQuery(c.req.query("workerId"));
   own(c, id);
   const name = c.req.param("name") as IncomingName;
   // Own names only: `in` would also accept "constructor" or "toString", which have no size limit.

@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { api, setUnauthorizedHandler } from "../api/client";
 import type { MediaPolicy, RefineInfo, SellerInfo, SummarizerInfo, TranscriberInfo, User } from "../api/types";
 import { useI18n } from "../i18n";
+import { clearGoogleDriveToken, setGoogleDriveUser } from "./googleDocs";
 import { currentTheme, isThemePref, setTheme, setThemePersister, themeChosenHere } from "./theme";
 import { setNewUi } from "./newUi";
 
@@ -53,11 +54,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      clearGoogleDriveToken();
       qc.setQueryData(["auth"], (old: AuthState | undefined) => ({ ...emptyState, ...old, user: null }));
     });
   }, [qc]);
 
   const user = q.data?.user ?? null;
+  useEffect(() => {
+    setGoogleDriveUser(user?.id ?? null);
+  }, [user?.id]);
   useEffect(() => {
     if (user?.locale) setLocale(user.locale);
   }, [user?.locale, setLocale]);
@@ -109,6 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     passwordReset: !!q.data?.passwordReset,
     termsUrl: q.data?.termsUrl ?? null,
     setUser: (u) => {
+      setGoogleDriveUser(u?.id ?? null);
       qc.setQueryData(["auth"], (old: AuthState | undefined) => ({ ...emptyState, ...old, needsSetup: false, user: u }));
       if (!u) qc.removeQueries({ predicate: (query) => query.queryKey[0] !== "auth" });
     },

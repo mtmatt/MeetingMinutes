@@ -147,7 +147,7 @@ export function createApp() {
       return c.text("Frontend not built. Run `bun run build` in the repository root, or use the Vite dev server.", 503);
     }
     if (urlPath === "/" && showWelcome(c.req.header("Cookie") ? getCookie(c, SESSION_COOKIE) : undefined) && existsSync(welcomeHtml)) {
-      return staticFile(welcomeHtml, c.req.header("Accept-Encoding"), "no-cache", "text/html; charset=utf-8");
+      return staticFile(welcomeHtml, c.req.header("Accept-Encoding"), "private, no-cache", "text/html; charset=utf-8");
     }
     const candidate = resolve(dist, "." + normalize(urlPath));
     if (candidate.startsWith(dist + "/") && existsSync(candidate) && statSync(candidate).isFile()) {
@@ -159,7 +159,7 @@ export function createApp() {
     if (urlPath.startsWith("/assets/")) {
       return c.text("Not found.", 404, { "Cache-Control": "no-store" });
     }
-    return staticFile(indexHtml, c.req.header("Accept-Encoding"), "no-cache", "text/html; charset=utf-8");
+    return staticFile(indexHtml, c.req.header("Accept-Encoding"), "private, no-cache", "text/html; charset=utf-8");
   });
 
   return app;

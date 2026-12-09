@@ -252,18 +252,36 @@ export function loadGoogleSignIn(): Promise<void> {
   return loading;
 }
 
-/** The token from the last sign-in, reused until shortly before it expires. */
-let cached: { clientId: string; token: string; expiresAt: number } | null = null;
+/** The token from the last sign-in, reused until shortly before it expires (cleared on sign-out / account change). */
+let cached: { userId: string | null; clientId: string; token: string; expiresAt: number } | null = null;
+let currentUserId: string | null = null;
+
+/** Forget any in-memory Drive token when the signed-in MeetingMinutes account changes or signs out. */
+export function clearGoogleDriveToken(): void {
+  cached = null;
+  currentUserId = null;
+}
+
+/** Bind cached Drive tokens to the currently signed-in account; changing accounts clears the previous token. */
+export function setGoogleDriveUser(userId: string | null): void {
+  if (userId !== currentUserId) {
+    cached = null;
+    currentUserId = userId;
+  }
+}
 
 /**
  * A Drive token for files this site creates. Opens Google's sign-in window
- * unless a token from earlier in this tab is still valid; call it directly
- * from a click.
+ * unless a token from earlier in this tab for the same account is still valid;
+ * call it directly from a click.
  */
 function driveToken(clientId: string): Promise<string> {
-  if (cached && cached.clientId === clientId && cached.expiresAt > Date.now() + 60_000) return Promise.resolve(cached.token);
+  if (cached && cached.userId === currentUserId && cached.clientId === clientId && cached.expiresAt > Date.now() + 60_000) {
+    return Promise.resolve(cached.token);
+  }
   const google = oauth();
   if (!google) return Promise.reject(new GoogleDocsError("unreachable"));
+  const owner = currentUserId;
   return new Promise<string>((resolve, reject) => {
     const client = google.initTokenClient({
       client_id: clientId,
@@ -275,7 +293,9 @@ function driveToken(clientId: string): Promise<string> {
           // The consent screen lets people untick the Drive permission.
           reject(new GoogleDocsError("denied"));
         } else {
-          cached = { clientId, token: r.access_token, expiresAt: Date.now() + Number(r.expires_in ?? 3600) * 1000 };
+          if (currentUserId === owner) {
+            cached = { userId: owner, clientId, token: r.access_token, expiresAt: Date.now() + Number(r.expires_in ?? 3600) * 1000 };
+          }
           resolve(r.access_token);
         }
       },

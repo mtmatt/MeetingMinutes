@@ -217,13 +217,17 @@ async function prepare(id: string, bin: string, src: Source) {
   await run;
 }
 
+const SAFE_FFMPEG_FORMATS =
+  "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,ogg,flac,aac,asf,amr,amrnb,amrwb,aiff,caf,avi,flv,mpegts,mpeg,m4v";
+const SAFE_FFMPEG_INPUT = ["-protocol_whitelist", "file", "-format_whitelist", SAFE_FFMPEG_FORMATS];
+
 /** Whether the original is audio that is not worth copying; if so, records that it is sent as it is. */
 async function sendAsIs(id: string, bin: string, src: Source): Promise<boolean> {
   const dir = meetingDir(id);
   if (!existsSync(dir)) return false;
   let header = "";
   try {
-    const probe = Bun.spawn([bin, "-hide_banner", "-nostdin", "-protocol_whitelist", "file", "-i", src.path], {
+    const probe = Bun.spawn([bin, "-hide_banner", "-nostdin", ...SAFE_FFMPEG_INPUT, "-i", src.path], {
       stdout: "ignore",
       stderr: "pipe",
     });
@@ -283,8 +287,8 @@ async function encode(id: string, bin: string, src: Source) {
   const maxSec = transferTuning.maxAudioSec > 0 ? Math.ceil(transferTuning.maxAudioSec) + 2 : 0;
   const args = [
     bin, "-hide_banner", "-nostdin", "-nostats", "-y",
-    // Uploaded media is untrusted: local files only, never URLs a crafted playlist points at.
-    "-protocol_whitelist", "file",
+    // Uploaded media is untrusted: local files and real container demuxers only (no hls/concat playlists).
+    ...SAFE_FFMPEG_INPUT,
     "-i", src.path,
     ...(maxSec > 0 ? ["-t", String(maxSec)] : []),
     "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "48000",

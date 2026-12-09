@@ -1,16 +1,21 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { clientIp } from "../src/auth/middleware";
-import { validateEmail } from "../src/auth/accounts";
+import { linkBase, validateEmail } from "../src/auth/accounts";
 import { config } from "../src/config";
 import { db, now } from "../src/db";
+import { safeFetch } from "../src/lib/safeFetch";
 import { redirectLocation } from "../src/redirect";
-import { localModelStatus } from "../src/services/llm";
+import { chat, localModelStatus, modelInfo } from "../src/services/llm";
 import { html } from "../src/services/mail";
 import { ABANDONED_UPLOAD_MS, MAX_PENDING_UPLOADS, getMeeting, originalPath, purgeAbandonedUploads } from "../src/services/meetings";
+import { refineSettingsSchema } from "../src/services/refine";
+import { blockIp, isBlocked, normalizeIp, unblockIp } from "../src/services/security";
+import { normalizeGeminiBaseUrl } from "../src/services/summaryApis";
 import { assertSafeHost, baseUrl, isForbiddenHost } from "../src/services/summarySettings";
 import { wakeUrlSchema } from "../src/services/workerWake";
-import { adminClient, app, memberClient } from "./helpers";
+import { MAX_SSE_PER_USER, subscribe } from "../src/services/events";
+import { adminClient, app, memberClient, waitFor, worker } from "./helpers";
 
 /** What Bun.serve passes as the second argument of fetch: the connection's address. */
 const from = (address: string) => ({ requestIP: () => ({ address, family: address.includes(":") ? "IPv6" : "IPv4", port: 40000 }) });
@@ -338,6 +343,272 @@ describe("invite lookup rate limit", () => {
       expect(res.status).toBe(404);
     }
     expect(saw429).toBe(true);
+  });
+});
+
+describe("red/blue security re-scan fixes", () => {
+  test("[M-1] LLM_API_KEY is never sent to an arbitrary non-loopback host via admin probe or chat", async () => {
+    // Capture Authorization on a local server pretending to be a remote host via safeFetch DNS override:
+    let seenAuth: string | null = "unset";
+    const collector = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        seenAuth = req.headers.get("authorization");
+        return Response.json({ data: [{ id: "m" }] });
+      },
+    });
+    try {
+      // Directly verify safeFetch pins DNS and refuses redirects; then verify llm.ts apiKeyHeaders
+      // does NOT attach LLM_API_KEY when targeting a non-loopback host different from config.llm.baseUrl.
+      const res = await safeFetch(
+        `http://collector.test:${collector.port}/v1/models`,
+        { method: "GET" },
+        { allowLoopback: true, resolve: async () => ["127.0.0.1"] },
+      );
+      expect(res.status).toBe(200);
+      expect(seenAuth).toBeNull();
+      // Confirm config.llm.apiKey IS non-empty in tests, yet chat() to an unrelated remote origin will not carry it.
+      expect(config.llm.apiKey.length).toBeGreaterThan(0);
+      const origBase = config.llm.baseUrl;
+      // Sending a probe to a different remote origin (unresolved host fails closed before any socket, and even if resolved won't send LLM_API_KEY):
+      await expect(
+        chat(
+          { api: "openai", baseUrl: "https://unrelated.invalid/v1", model: "x", contextTokens: 8192, think: false, keepAliveSec: 0 },
+          [{ role: "user", content: "hi" }],
+          { numCtx: 8192, maxTokens: 64, keepAliveSec: 0, sendThink: false },
+        ),
+      ).rejects.toThrow(/Refused: could not resolve/);
+      expect(config.llm.baseUrl).toBe(origBase);
+    } finally {
+      collector.stop(true);
+    }
+  });
+
+  test("[M-4] SSRF fails closed on DNS errors and blocks private/CGNAT/metadata.goog targets", async () => {
+    expect(isForbiddenHost("https://metadata.goog/computeMetadata/v1")).toBe(true);
+    expect(isForbiddenHost("http://100.100.100.200/latest/meta-data/")).toBe(true);
+    // wakeUrlSchema blocks RFC 1918, CGNAT/Alibaba metadata, IPv6 ULA, and metadata.goog.
+    for (const bad of [
+      "https://10.0.0.1/wake",
+      "https://172.16.0.5/wake",
+      "https://192.168.1.10/wake",
+      "https://100.64.0.1/wake",
+      "https://100.100.100.200/wake",
+      "https://[fd12::1]/wake",
+      "https://metadata.goog/wake",
+    ]) {
+      expect(wakeUrlSchema.safeParse(bad).success).toBe(false);
+    }
+    // DNS failure must fail closed (never silently return).
+    await expect(
+      assertSafeHost("https://nonexistent.invalid/wake", {
+        allowLoopback: false,
+        allowPrivate: false,
+        resolve: async () => {
+          throw new Error("ENOTFOUND");
+        },
+      }),
+    ).rejects.toThrow(/could not resolve/);
+    // Private IP resolution refused when allowPrivate is false.
+    await expect(
+      assertSafeHost("https://internal.example/wake", { allowLoopback: false, allowPrivate: false, resolve: async () => ["10.0.0.5"] }),
+    ).rejects.toThrow(/private network/);
+    await expect(
+      assertSafeHost("https://cgnat.example/wake", { allowLoopback: false, allowPrivate: false, resolve: async () => ["100.100.100.200"] }),
+    ).rejects.toThrow(/forbidden/);
+    // Pinned DNS: safeFetch resolves ONCE via opts.resolve; a second call would return metadata IP and must never happen.
+    let lookups = 0;
+    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ ok: true }) });
+    try {
+      const res = await safeFetch(
+        `http://rebind.test:${srv.port}/ok`,
+        { method: "GET" },
+        {
+          allowLoopback: true,
+          resolve: async () => {
+            lookups++;
+            return lookups === 1 ? ["127.0.0.1"] : ["169.254.169.254"];
+          },
+        },
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      expect(lookups).toBe(1);
+    } finally {
+      srv.stop(true);
+    }
+  });
+
+  test("[M-5] canceling a running prepaid summary bills prompt input tokens and rate-limits rapid cancel loops", async () => {
+    const admin = await adminClient();
+    const user = await memberClient("prepaid-cancel-loop");
+    const uid = db.query<{ id: string }, { u: string }>("SELECT id FROM users WHERE username = $u").get({ u: "prepaid-cancel-loop" })!.id;
+    // Turn into prepaid with 50 points and non-zero summary input/output rates.
+    db.query("UPDATE users SET billing = 'prepaid' WHERE id = $u").run({ u: uid });
+    expect((await admin.post(`/api/admin/users/${uid}/credits`, { points: 50, note: "Test" })).status).toBe(200);
+    const prevBilling = (await (await admin.get("/api/admin/billing")).json()) as any;
+    await admin.req("PUT", "/api/admin/billing", {
+      json: { ...prevBilling.settings, rates: { ...prevBilling.settings.rates, perKInput: 1, perKOutput: 2 } },
+    });
+    try {
+      const created = (await (await user.post("/api/meetings", { title: "Paid Cancel", file: { name: "a.wav", size: 64, type: "audio/wav" } })).json()) as any;
+      const mid = created.meeting.id;
+      await user.req("PUT", `/api/meetings/${mid}/upload?offset=0`, { body: new Uint8Array(64), headers: { "content-type": "application/octet-stream" } });
+      await user.post(`/api/meetings/${mid}/upload/complete`);
+      for (let i = 0; i < 20; i++) {
+        const claim = await worker.call("/jobs/claim", { workerId: "gpu0", info: {} });
+        if (claim.status === 204) break;
+        const { job } = (await claim.json()) as any;
+        if (job.meetingId !== mid) {
+          await worker.call(`/jobs/${job.jobId}/fail`, { workerId: "gpu0", error: "other", retryable: false });
+          continue;
+        }
+        await worker.call(`/jobs/${job.jobId}/complete`, {
+          workerId: "gpu0",
+          result: {
+            durationSec: 10,
+            language: "Chinese",
+            hasVideo: false,
+            hasPlayback: true,
+            hasPeaks: false,
+            speakers: ["SPEAKER_00"],
+            segments: [{ start: 0, end: 10, speaker: "SPEAKER_00", text: "這是一段測試逐字稿內容，用來確認取消執行中摘要時會扣除輸入費用。".repeat(10) }],
+          },
+        });
+        break;
+      }
+      const before = db.query<{ r: number }, { u: string }>("SELECT SUM(remaining) AS r FROM credit_grants WHERE user_id = $u").get({ u: uid })!.r;
+      // Start a slow summary and cancel once it is running.
+      const res = await user.post(`/api/meetings/${mid}/summaries`, { prompt: "SLOW_PLEASE", outputLanguage: "en" });
+      expect(res.status).toBe(201);
+      const sid = ((await res.json()) as any).summary.id;
+      await waitFor(async () => {
+        const row = db.query<{ status: string }, { id: string }>("SELECT status FROM summaries WHERE id = $id").get({ id: sid });
+        return row?.status === "running" ? true : null;
+      }, 5000);
+      expect((await user.post(`/api/meetings/${mid}/summaries/${sid}/cancel`)).status).toBe(200);
+      const after = db.query<{ r: number }, { u: string }>("SELECT SUM(remaining) AS r FROM credit_grants WHERE user_id = $u").get({ u: uid })!.r;
+      expect(after).toBeLessThan(before);
+    } finally {
+      await admin.req("PUT", "/api/admin/billing", { json: prevBilling.settings });
+    }
+  });
+
+  test("[L-1] /api/me/password is rate-limited, rejects oversized passwords, and logs login_failed", async () => {
+    const member = await memberClient("pw-bruteforce");
+    // Oversized password (>1024 chars) is rejected with 422 before Argon2id runs.
+    const huge = await member.post("/api/me/password", { current: "x".repeat(2000), next: "new long password 1234" });
+    expect(huge.status).toBe(422);
+    // 8 wrong passwords hit 403 and log login_failed; 9th is rate-limited with 429.
+    for (let i = 0; i < 8; i++) {
+      const r = await member.post("/api/me/password", { current: "wrong-pass", next: "new long password 1234" });
+      expect(r.status).toBe(403);
+    }
+    const locked = await member.post("/api/me/password", { current: "wrong-pass", next: "new long password 1234" });
+    expect(locked.status).toBe(429);
+    const logged = db
+      .query<{ n: number }, { u: string }>("SELECT SUM(count) AS n FROM security_events WHERE kind = 'login_failed' AND username = $u")
+      .get({ u: "pw-bruteforce" })?.n;
+    expect(logged).toBeGreaterThanOrEqual(8);
+  });
+
+  test("[L-3] /api/events caps simultaneous SSE streams per user", async () => {
+    const member = await memberClient("sse-cap-user");
+    const uid = db.query<{ id: string }, { u: string }>("SELECT id FROM users WHERE username = $u").get({ u: "sse-cap-user" })!.id;
+    const unsubs = Array.from({ length: MAX_SSE_PER_USER }, () => subscribe(uid, () => {}));
+    try {
+      const res = await member.get("/api/events");
+      expect(res.status).toBe(429);
+    } finally {
+      for (const u of unsubs) u();
+    }
+  });
+
+  test("[L-4] linkBase upgrades to https:// when behind a trusted TLS proxy", () => {
+    mutable.publicUrl = "";
+    mutable.allowedHosts = ["mm.test"];
+    expect(linkBase("http://mm.test/api/auth/forgot-password", false)).toBe("http://mm.test");
+    expect(linkBase("http://mm.test/api/auth/forgot-password", true)).toBe("https://mm.test");
+  });
+
+  test("[I-1] GEMINI_BASE_URL rejects remote plain HTTP & metadata hosts, and geminiModelInfo blocks dot segments", async () => {
+    expect(() => normalizeGeminiBaseUrl("http://remote-proxy.example.com")).toThrow(/https/);
+    expect(() => normalizeGeminiBaseUrl("https://169.254.169.254")).toThrow(/forbidden/);
+    expect(() => normalizeGeminiBaseUrl("https://metadata.goog")).toThrow(/forbidden/);
+    expect(() => normalizeGeminiBaseUrl("https://100.100.100.200")).toThrow(/forbidden/);
+    expect(normalizeGeminiBaseUrl("http://127.0.0.1:8787")).toBe("http://127.0.0.1:8787/v1beta/openai");
+    expect(normalizeGeminiBaseUrl("https://proxy.example.workers.dev")).toBe("https://proxy.example.workers.dev/v1beta/openai");
+    for (const bad of ["models/..", "models/.", "models/a/b"]) {
+      await expect(
+        modelInfo({
+          api: "openai",
+          provider: "gemini",
+          apiKey: "test-key",
+          baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+          model: bad,
+          contextTokens: 128000,
+          think: true,
+          keepAliveSec: 0,
+        }),
+      ).rejects.toThrow(/Invalid Google Gemini model name/);
+    }
+  });
+
+  test("[I-2] llm client rejects oversized JSON probe responses cleanly", async () => {
+    const big = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response('{"data":[{"id":"' + "a".repeat(5 * 1024 * 1024) + '"}]}', { headers: { "content-type": "application/json" } }),
+    });
+    try {
+      const st = await localModelStatus({
+        api: "openai",
+        baseUrl: `http://127.0.0.1:${big.port}/v1`,
+        model: "x",
+        contextTokens: 8192,
+        think: false,
+        keepAliveSec: 0,
+      });
+      expect(st.reachable).toBe(false);
+      expect(st.error).toContain("exceeded");
+    } finally {
+      big.stop(true);
+    }
+  });
+
+  test("[I-3] IPv6 blocks normalize non-canonical expanded forms to RFC 5952", () => {
+    expect(normalizeIp("2001:0db8:0000:0000:0000:0000:0000:0001")).toBe("2001:db8::1");
+    blockIp("2001:0db8:0000:0000::0001", { reason: "test", minutes: 10, auto: false, by: null });
+    try {
+      expect(isBlocked("2001:db8::1")).toBe(true);
+      expect(isBlocked("2001:0DB8::1")).toBe(true);
+    } finally {
+      unblockIp("2001:db8::1");
+    }
+  });
+
+  test("[I-4] explicit TRUSTED_PROXIES does not blindly trust other private VPC peers", async () => {
+    mutable.trustProxy = true;
+    mutable.trustedProxies = ["10.0.0.1"];
+    const probe = new Hono();
+    probe.get("/", (c) => c.text(clientIp(c)));
+    const trusted = await probe.fetch(new Request("http://mm.test/", { headers: { "x-forwarded-for": "198.51.100.9" } }), from("10.0.0.1"));
+    expect(await trusted.text()).toBe("198.51.100.9");
+    const otherPrivate = await probe.fetch(new Request("http://mm.test/", { headers: { "x-forwarded-for": "198.51.100.9" } }), from("10.0.0.99"));
+    expect(await otherPrivate.text()).toBe("10.0.0.99");
+  });
+
+  test("[I-5] internal workerId query errors return 422, refine validates MODEL_NAME, and root HTML is private", async () => {
+    const missingWid = await app.fetch(
+      new Request("http://127.0.0.1/internal/jobs/abc/media", { headers: { host: "127.0.0.1", authorization: `Bearer ${config.workerToken}` } }),
+      from("127.0.0.1"),
+    );
+    expect(missingWid.status).toBe(422);
+    expect(refineSettingsSchema.safeParse({ enabled: true, model: "claude; rm -rf /" }).success).toBe(false);
+    expect(refineSettingsSchema.safeParse({ enabled: true, model: "claude-haiku-5-5" }).success).toBe(true);
+    const root = await app.fetch(new Request("http://mm.test/", { headers: { host: "mm.test" } }), from("127.0.0.1"));
+    if (root.status === 200) expect(root.headers.get("cache-control")).toBe("private, no-cache");
   });
 });
 

@@ -231,6 +231,26 @@ export function cancelSummary(id: string) {
   running.get(id)?.abort();
 }
 
+/**
+ * When a prepaid user cancels or deletes a summary that has already been sent
+ * to the model (`running`), charge the prompt's input tokens so repeated
+ * start-and-cancel loops cannot drain upstream API credits for free.
+ * Uses an atomic `status = 'running'` transition so it can never double-charge.
+ */
+export function chargeCanceledRunningSummary(meeting: MeetingRow, summary: SummaryRow): number | null {
+  if (summary.status !== "running" || summary.hold == null || !summary.created_by || summary.charged != null) return null;
+  return db.transaction(() => {
+    const res = db
+      .query("UPDATE summaries SET status = 'canceled', error = NULL, finished_at = $t WHERE id = $id AND status = 'running' AND charged IS NULL")
+      .run({ id: summary.id, t: now() });
+    if (res.changes === 0) return null;
+    const input = summaryInputTokens(meeting, summary.prompt, summary.with_slides !== 0);
+    const cost = chargeSummary(summary.created_by!, meeting, input, 0, summary.created_at);
+    if (cost != null) db.query("UPDATE summaries SET charged = $c WHERE id = $id").run({ id: summary.id, c: cost });
+    return cost;
+  })();
+}
+
 /** Recover summaries that were running when the process stopped. */
 export function recoverSummaries() {
   db.query("UPDATE summaries SET status = 'queued', started_at = NULL WHERE status = 'running'").run();
@@ -389,6 +409,9 @@ async function execute(summary: SummaryRow, ctrl: AbortController) {
     })();
   } catch (e) {
     const canceled = ctrl.signal.aborted;
+    if (canceled && summary.hold != null && summary.created_by) {
+      chargeCanceledRunningSummary(meeting, { ...summary, status: "running" });
+    }
     db.query(
       "UPDATE summaries SET status = $status, error = $error, finished_at = $t WHERE id = $id AND status = 'running'",
     ).run({

@@ -29,6 +29,7 @@ import logging
 import os
 import random
 import re
+import socket
 import threading
 import time
 import urllib.error
@@ -87,7 +88,7 @@ def _is_openai_official(base_url: str) -> bool:
 
 def _is_forbidden_host(host: str) -> bool:
     h = host.lower().rstrip(".")
-    if h in ("metadata", "instance-data", "metadata.google.internal") or h.endswith(".metadata.google.internal"):
+    if h in ("metadata", "instance-data", "metadata.goog", "metadata.google.internal") or h.endswith((".metadata.goog", ".metadata.google.internal")):
         return True
     try:
         ip = ipaddress.ip_address(h)
@@ -95,10 +96,21 @@ def _is_forbidden_host(host: str) -> bool:
         return False
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    return ip.is_link_local or ip.is_unspecified or str(ip) == "fd00:ec2::254"
+    return ip.is_link_local or ip.is_unspecified or str(ip) in ("fd00:ec2::254", "100.100.100.200")
 
 
-def check_api_base_url(url: str) -> str:
+def _same_origin(a: str, b: str) -> bool:
+    try:
+        pa, pb = urllib.parse.urlsplit(a.strip()), urllib.parse.urlsplit(b.strip())
+    except ValueError:
+        return False
+    if pa.scheme != pb.scheme or (pa.hostname or "").lower() != (pb.hostname or "").lower():
+        return False
+    default_port = {"http": 80, "https": 443}
+    return (pa.port or default_port.get(pa.scheme)) == (pb.port or default_port.get(pb.scheme))
+
+
+def check_api_base_url(url: str, resolve_dns: bool = False, resolve: Optional[Callable[[str], List[str]]] = None) -> str:
     """Validate a server-supplied transcription API URL: https (or loopback http), no credentials, no link-local/metadata."""
     cleaned = url.strip().rstrip("/")
     parts = urllib.parse.urlsplit(cleaned)
@@ -111,7 +123,38 @@ def check_api_base_url(url: str) -> str:
         raise ApiError(f"Refused transcription API address {url!r}: plain http:// is only allowed for localhost.")
     if _is_forbidden_host(host):
         raise ApiError(f"Refused transcription API address {url!r}: link-local and metadata addresses are not allowed.")
+    if resolve_dns:
+        try:
+            ipaddress.ip_address(host.strip("[]"))
+        except ValueError:
+            try:
+                addrs = resolve(host) if resolve is not None else [info[4][0] for info in socket.getaddrinfo(host, None)]
+            except OSError as e:
+                raise ApiError(f"Could not resolve transcription API host {host!r}: {e}", retryable=True) from None
+            if not addrs:
+                raise ApiError(f"Could not resolve transcription API host {host!r}.", retryable=True)
+            for addr in addrs:
+                if _is_forbidden_host(addr):
+                    raise ApiError(f"Refused transcription API address {url!r}: host resolves to a forbidden link-local or metadata address.")
+                if parts.scheme == "http" and not is_loopback_host(addr):
+                    raise ApiError(f"Refused transcription API address {url!r}: plain http:// resolved to a non-loopback address.")
     return cleaned
+
+
+def _asr_key_allowed_for(base_url: str, env: dict) -> bool:
+    """When the worker pins ASR_API_BASE_URL or ASR_API_ALLOWED_HOSTS in its own env,
+    never send ASR_API_KEY to a different remote host supplied by the backend."""
+    parts = urllib.parse.urlsplit(base_url)
+    host = (parts.hostname or "").lower().rstrip(".")
+    if is_loopback_host(host):
+        return True
+    pinned_url = (env.get("ASR_API_BASE_URL") or "").strip()
+    allowed_hosts = [h.strip().lower().rstrip(".") for h in (env.get("ASR_API_ALLOWED_HOSTS") or "").split(",") if h.strip()]
+    if not pinned_url and not allowed_hosts:
+        return True
+    if pinned_url and _same_origin(base_url, pinned_url):
+        return True
+    return host in allowed_hosts
 
 
 def api_key(provider: str, environ: Optional[dict] = None, base_url: Optional[str] = None) -> Optional[str]:
@@ -119,6 +162,8 @@ def api_key(provider: str, environ: Optional[dict] = None, base_url: Optional[st
     variables = KEY_VARIABLES.get(provider, ())
     # OPENAI_API_KEY belongs to api.openai.com only: never send it to an arbitrary OpenAI-compatible URL.
     if provider == "openai" and base_url and not _is_openai_official(base_url):
+        if not _asr_key_allowed_for(base_url, env):
+            return None
         variables = ("ASR_API_KEY",)
     for name in variables:
         value = (env.get(name) or "").strip()
@@ -134,8 +179,10 @@ def keys_present(environ: Optional[dict] = None) -> Dict[str, bool]:
     which OPENAI_API_KEY is never sent to (ASR_API_KEY only), so the server does not
     hand such work to a worker that only has OPENAI_API_KEY.
     """
-    present = {p: api_key(p, environ) is not None for p in PROVIDERS}
-    present["openaiCustom"] = api_key("openai", environ, base_url="https://compatible.invalid/v1") is not None
+    env = os.environ if environ is None else environ
+    present = {p: api_key(p, env) is not None for p in PROVIDERS}
+    custom_probe = (env.get("ASR_API_BASE_URL") or "").strip() or "https://compatible.invalid/v1"
+    present["openaiCustom"] = api_key("openai", env, base_url=custom_probe) is not None
     return present
 
 
@@ -278,6 +325,8 @@ class ApiTranscriber:
 
     def _request(self, wav: bytes, context: str, language: Optional[str], verbose: bool) -> dict:
         s = self.settings
+        if s.provider != "openrouter":
+            check_api_base_url(s.base_url, resolve_dns=True)
         fields: Dict[str, str] = {"model": s.model, "response_format": "verbose_json" if verbose else "json", "temperature": "0"}
         if language:
             fields["language"] = language

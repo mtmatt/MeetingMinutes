@@ -17,6 +17,8 @@ export function redactPath(path: string): string {
   return path.replace(/(^|\/)([A-Za-z0-9_-]{4})[A-Za-z0-9_-]{20,}(?=\/|$)/g, "$1$2…");
 }
 
+const PASSWORD_PATHS = new Set(["/api/auth/login", "/api/me/password", "/api/me/email"]);
+
 /** What a finished request says about the client, if anything suspicious. */
 function classify(c: Context<AppEnv>, path: string): EventKind | null {
   const status = c.res.status;
@@ -24,7 +26,7 @@ function classify(c: Context<AppEnv>, path: string): EventKind | null {
   if (status === 421) return "wrong_host";
   if (status === 429) return "rate_limited";
   if (path.startsWith("/api/billing/ecpay/") && status === 400) return "payment_signature";
-  if (code === "bad_credentials" && path === "/api/auth/login") return "login_failed";
+  if (code === "bad_credentials" && PASSWORD_PATHS.has(path)) return "login_failed";
   if (code === "csrf") return "csrf";
   if (code && BAD_TOKEN.has(code)) return "bad_token";
   if (path.startsWith("/internal/") && status === 401) return "worker_auth";
@@ -56,7 +58,7 @@ export const securityWatch: MiddlewareHandler<AppEnv> = async (c, next) => {
   const kind = classify(c, path);
   if (kind) {
     const detail = kind === "wrong_host" ? `Host: ${(c.req.header("host") ?? "").slice(0, 100)}` : `${c.req.method} ${path}`;
-    // A sign-in's account, also when it was refused for too many attempts.
-    recordEvent(kind, { ip, username: path === "/api/auth/login" ? (c.get("attemptedUser") ?? null) : null, detail });
+    // A sign-in or password-verification account, also when refused for too many attempts.
+    recordEvent(kind, { ip, username: PASSWORD_PATHS.has(path) ? (c.get("attemptedUser") ?? null) : null, detail });
   }
 };

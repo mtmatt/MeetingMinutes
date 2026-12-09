@@ -102,6 +102,12 @@ else
   GROUP=$(id -gn "$NAME")
 fi
 
+tls_dir="$DATA_DIR/tls"
+tls_root=0
+if [ -d "$tls_dir" ] && [ "$(stat -c %U "$tls_dir" 2>/dev/null || echo "")" = root ]; then
+  tls_root=1
+fi
+
 say "Giving $PROJECT_DIR to $NAME"
 # -h: a symbolic link itself changes owner, never the file it points to.
 run chown -R -h "$NAME:$GROUP" "$PROJECT_DIR"
@@ -117,6 +123,18 @@ if [ -d "$DATA_DIR" ]; then
   run chmod 700 "$DATA_DIR"
 else
   say "No data directory yet ($DATA_DIR); the server creates it, with mode 700, at its first start"
+fi
+# Preserve root-managed TLS directory (install-cert.sh): readable by $GROUP, never writable by $NAME.
+if [ "$tls_root" = 1 ] && [ -d "$tls_dir" ]; then
+  say "Keeping root-managed $tls_dir read-only to $NAME (root:$GROUP, 750/640)"
+  run chown -h root:"$GROUP" "$tls_dir"
+  run chmod 750 "$tls_dir"
+  for f in "$tls_dir/server.key" "$tls_dir/server.crt"; do
+    if [ -f "$f" ] && [ ! -L "$f" ]; then
+      run chown -h root:"$GROUP" "$f"
+      run chmod 640 "$f"
+    fi
+  done
 fi
 if [ -f "$PROJECT_DIR/.env" ]; then
   say ".env: this user only (mode 600)"
@@ -188,7 +206,7 @@ $HEAD
    Each renewal then gives the files to $NAME and restarts the web server. Run it
    again whenever the project moves: acme.sh remembers the old paths.
 
-6. Update as $NAME from now on, so new files belong to it:
-     $(as_user_cmd "git -C $PROJECT_DIR pull") && $PROJECT_DIR/scripts/restart.sh
+6. Update and restart as $NAME from now on (never run scripts owned by $NAME as root):
+     $(as_user_cmd "git -C $PROJECT_DIR pull") && $(as_user_cmd "$PROJECT_DIR/scripts/restart.sh")
    An update done as root leaves files $NAME cannot change: run this script again.
 EOF

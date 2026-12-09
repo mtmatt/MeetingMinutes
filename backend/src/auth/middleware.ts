@@ -48,7 +48,12 @@ export function fromTrustedProxy(c: Context): boolean {
   if (!config.trustProxy) return false;
   const peer = peerAddress(c);
   if (!peer) return false;
-  return isPrivateAddress(peer) || config.trustedProxies.includes(plainAddress(peer));
+  // When TRUSTED_PROXIES is configured explicitly, trust only those proxies (+ loopback),
+  // not every other host in a shared private VPC/LAN.
+  if (config.trustedProxies.length > 0) {
+    return isLoopbackAddress(peer) || config.trustedProxies.includes(plainAddress(peer));
+  }
+  return isPrivateAddress(peer);
 }
 
 /**

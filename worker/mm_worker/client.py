@@ -43,10 +43,25 @@ def tls_context() -> ssl.SSLContext:
     return ctx
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects: urllib keeps Authorization headers across hosts and schemes."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"Unexpected redirect ({code})", headers, fp)
+
+
+_HTTP_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+@lru_cache(maxsize=1)
+def _https_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=tls_context()))
+
+
 def _open(req: urllib.request.Request, timeout: float):
     if req.full_url.startswith("https://"):
-        return urllib.request.urlopen(req, timeout=timeout, context=tls_context())
-    return urllib.request.urlopen(req, timeout=timeout)
+        return _https_opener().open(req, timeout=timeout)
+    return _HTTP_OPENER.open(req, timeout=timeout)
 
 
 def is_loopback_host(host: str) -> bool:
@@ -168,9 +183,17 @@ class BackendClient:
     # ------------------------------------------------- remote workers: media
 
     def _url(self, path: str, **query) -> str:
+        # Server-supplied media/upload paths must stay under /internal/ on our configured backend origin.
+        if not isinstance(path, str) or not path.startswith("/internal/") or path.startswith("//") or any(c in path for c in "\r\n\x00\\"):
+            raise ValueError(f"Refused server path outside /internal/: {path!r}")
         q = urllib.parse.urlencode({"workerId": self.worker_id, **query})
         # The server's addresses may carry a query of their own (…/media?variant=audio).
-        return f"{self.base_url}{path}{'&' if '?' in path else '?'}{q}"
+        full = f"{self.base_url}{path}{'&' if '?' in path else '?'}{q}"
+        base_parts = urllib.parse.urlsplit(self.base_url)
+        full_parts = urllib.parse.urlsplit(full)
+        if (full_parts.scheme, full_parts.netloc) != (base_parts.scheme, base_parts.netloc):
+            raise ValueError(f"Refused server path outside backend origin: {path!r}")
+        return full
 
     def download(
         self,

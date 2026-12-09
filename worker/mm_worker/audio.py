@@ -49,8 +49,13 @@ _DURATION = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 
 
 # Uploaded media is untrusted: ffmpeg may only open local files, never network
-# URLs or other protocols a crafted playlist could point at.
-SAFE_INPUT = ["-protocol_whitelist", "file"]
+# URLs, and only real audio/video container demuxers (blocking playlist/virtual
+# demuxers such as hls, concat, dash, and sdp that can reference other files).
+SAFE_FORMATS = (
+    "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,ogg,flac,aac,"
+    "asf,amr,amrnb,amrwb,aiff,caf,avi,flv,mpegts,mpeg,m4v"
+)
+SAFE_INPUT = ["-protocol_whitelist", "file", "-format_whitelist", SAFE_FORMATS]
 
 
 def probe(path: str) -> MediaInfo:
@@ -62,7 +67,7 @@ def probe(path: str) -> MediaInfo:
         errors="replace",
     )
     info = proc.stderr
-    if "Invalid data found" in info or "No such file" in info:
+    if any(err in info for err in ("Invalid data found", "No such file", "Format not on whitelist", "Protocol not on whitelist", "Error opening input")):
         raise MediaError("The file is not a readable audio or video file.")
     m = _DURATION.search(info)
     duration = None

@@ -103,9 +103,12 @@ export function purgeUnverifiedAccounts(): number {
  * (ALLOWED_HOSTS). Otherwise the Host header is the sender's choice, and a
  * password-reset link mailed to someone else could point at the sender's site.
  */
-export function linkBase(requestUrl: string): string | null {
+export function linkBase(requestUrl: string, httpsHint = false): string | null {
   if (config.publicUrl) return config.publicUrl;
-  return config.allowedHosts.length ? new URL(requestUrl).origin : null;
+  if (!config.allowedHosts.length) return null;
+  const u = new URL(requestUrl);
+  if (httpsHint && u.protocol === "http:") u.protocol = "https:";
+  return u.origin;
 }
 
 /** Whether links can be mailed at all (see linkBase). */

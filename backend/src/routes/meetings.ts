@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { config } from "../config";
 import { requireUser } from "../auth/middleware";
+import { RateLimiter } from "../auth/ratelimit";
 import { db, now } from "../db";
 import { formatClock, httpError, newId, shortId } from "../lib/util";
 import { publish } from "../services/events";
@@ -33,7 +34,7 @@ import {
 } from "../services/meetings";
 import { currentSpeakerNames, parseNameMap, reconcileSpeakerNames, renameSpeaker } from "../services/speakerNames";
 import { enqueueVoiceprint, recognitionEnabled, speakerNamed, speakerVoiceAction } from "../services/voices";
-import { cancelSummary, enqueueSummary, renderTranscript, summaryInputTokens, summaryPublic } from "../services/summarizer";
+import { cancelSummary, chargeCanceledRunningSummary, enqueueSummary, renderTranscript, summaryInputTokens, summaryPublic } from "../services/summarizer";
 import { getTemplateFor } from "../services/templates";
 import type { AppEnv, MeetingRow, SegmentRow, SpeakerRow, SummaryRow, TranscribeOptions } from "../types";
 import { JSON_LIMIT_BYTES, TEXT_JSON_LIMIT_BYTES, body, readBytes } from "./validate";
@@ -43,6 +44,15 @@ import { SLIDE_LIMITS, SlideError, addSlide, deleteSlide, getSlide, slidePath, s
 
 export const meetingRoutes = new Hono<AppEnv>();
 meetingRoutes.use(requireUser);
+
+const retranscribeLimiter = new RateLimiter(20, 60 * 60_000);
+const cancelActiveLimiter = new RateLimiter(15, 15 * 60_000);
+
+function checkActionLimit(limiter: RateLimiter, key: string, message: string) {
+  const retry = limiter.check(key);
+  if (retry > 0) httpError(429, message, "rate_limited", { retryAfter: retry });
+  limiter.hit(key);
+}
 
 export const optionsSchema = z.object({
   language: z.string().trim().max(32).default("auto"),
@@ -412,9 +422,18 @@ meetingRoutes.patch("/:id", async (c) => {
 meetingRoutes.delete("/:id", async (c) => {
   const m = owned(c, c.req.param("id"));
   const running = db
-    .query<{ id: string }, { m: string }>("SELECT id FROM summaries WHERE meeting_id = $m AND status = 'running'")
+    .query<SummaryRow, { m: string }>("SELECT * FROM summaries WHERE meeting_id = $m AND status = 'running'")
     .all({ m: m.id });
-  for (const s of running) cancelSummary(s.id);
+  const activeJob = db
+    .query<{ id: string }, { m: string }>("SELECT id FROM jobs WHERE meeting_id = $m AND status IN ('queued', 'running') LIMIT 1")
+    .get({ m: m.id });
+  if (running.length > 0 || activeJob) {
+    checkActionLimit(cancelActiveLimiter, c.get("user").id, "Too many active cancellations in a short time. Try again later.");
+  }
+  for (const s of running) {
+    chargeCanceledRunningSummary(m, s);
+    cancelSummary(s.id);
+  }
   await deleteMeeting(m);
   return c.json({ ok: true });
 });
@@ -423,6 +442,7 @@ meetingRoutes.post("/:id/retranscribe", async (c) => {
   const m = owned(c, c.req.param("id"));
   if (m.status === "uploading") httpError(409, "The upload has not finished.", "not_ready");
   noMediaDeleted(m);
+  checkActionLimit(retranscribeLimiter, c.get("user").id, "Too many re-transcriptions in an hour. Try again later.");
   const input = await body(c, z.object({ options: optionsSchema.optional(), resetSpeakerNames: z.boolean().default(false) }));
   // Transcribing again runs again, so it is paid for again; the length is known from the first time.
   const hold = requireTranscriptionCredits(c.get("user"), m.duration_sec ?? m.declared_sec, m.id);
@@ -754,10 +774,14 @@ meetingRoutes.post("/:id/summaries/:sid/cancel", (c) => {
     .query<SummaryRow, { id: string; m: string }>("SELECT * FROM summaries WHERE id = $id AND meeting_id = $m")
     .get({ id: c.req.param("sid"), m: m.id });
   if (!s) httpError(404, "Summary not found.", "not_found");
+  if (s.status === "queued" || s.status === "running") {
+    checkActionLimit(cancelActiveLimiter, c.get("user").id, "Too many summary cancellations in a short time. Try again later.");
+  }
   if (s.status === "queued") {
     db.query("UPDATE summaries SET status = 'canceled', finished_at = $t WHERE id = $id AND status = 'queued'").run({ id: s.id, t: now() });
     touchMeeting(m);
   } else if (s.status === "running") {
+    chargeCanceledRunningSummary(m, s);
     cancelSummary(s.id);
   }
   return c.json({ ok: true });
@@ -812,8 +836,12 @@ meetingRoutes.delete("/:id/summaries/:sid", (c) => {
   const m = owned(c, c.req.param("id"));
   const sid = c.req.param("sid");
   // Only a summary of this (owned) meeting may be stopped or deleted.
-  const s = db.query<{ id: string }, { id: string; m: string }>("SELECT id FROM summaries WHERE id = $id AND meeting_id = $m").get({ id: sid, m: m.id });
+  const s = db.query<SummaryRow, { id: string; m: string }>("SELECT * FROM summaries WHERE id = $id AND meeting_id = $m").get({ id: sid, m: m.id });
   if (!s) httpError(404, "Summary not found.", "not_found");
+  if (s.status === "queued" || s.status === "running") {
+    checkActionLimit(cancelActiveLimiter, c.get("user").id, "Too many summary cancellations in a short time. Try again later.");
+  }
+  if (s.status === "running") chargeCanceledRunningSummary(m, s);
   cancelSummary(s.id);
   db.query("DELETE FROM summaries WHERE id = $id AND meeting_id = $m").run({ id: s.id, m: m.id });
   touchMeeting(m);

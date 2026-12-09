@@ -15,9 +15,11 @@ The key is the worker's PYANNOTEAI_API_KEY; it never passes through the backend.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import random
+import socket
 import subprocess
 import time
 import urllib.error
@@ -29,7 +31,7 @@ from typing import Callable, List, Optional, Tuple
 import numpy as np
 
 from .audio import ffmpeg_bin
-from .client import is_loopback_host
+from .client import _open as _no_redirect_open, is_loopback_host
 
 log = logging.getLogger("mm_worker.cloud_diarize")
 
@@ -78,16 +80,49 @@ def _message(body: str) -> str:
     return body.strip()[:300]
 
 
-def _safe_upload_url(url: str) -> bool:
-    """HTTPS, or plain HTTP to this machine only (a stand-in service in tests)."""
+def _is_forbidden_ip(ip_str: str) -> bool:
     try:
-        parts = urllib.parse.urlsplit(url)
-        host = (parts.hostname or "").lower()
+        ip = ipaddress.ip_address(ip_str.strip("[]"))
     except ValueError:
         return False
-    if parts.scheme == "https":
-        return bool(host)
-    return parts.scheme == "http" and is_loopback_host(host)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_link_local or ip.is_unspecified or str(ip) in ("fd00:ec2::254", "100.100.100.200")
+
+
+def _safe_upload_url(url: str, resolve: Optional[Callable[[str], List[str]]] = None) -> bool:
+    """HTTPS (or loopback HTTP in tests), no credentials, no cloud metadata/link-local."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = (parts.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    if not host or parts.username or parts.password:
+        return False
+    if host in ("metadata", "instance-data", "metadata.goog", "metadata.google.internal") or host.endswith((".metadata.goog", ".metadata.google.internal")):
+        return False
+    if _is_forbidden_ip(host):
+        return False
+    if parts.scheme == "http":
+        return is_loopback_host(host)
+    if parts.scheme != "https":
+        return False
+    if is_loopback_host(host):
+        return False
+    # Check DNS resolution for forbidden metadata/link-local/loopback targets.
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    try:
+        addrs = resolve(host) if resolve is not None else [info[4][0] for info in socket.getaddrinfo(host, None)]
+    except OSError:
+        return True
+    for addr in addrs:
+        if _is_forbidden_ip(addr) or is_loopback_host(addr):
+            return False
+    return True
 
 
 class PyannoteAIDiarizer:
@@ -119,7 +154,7 @@ class PyannoteAIDiarizer:
         self.timeout = timeout
         self.max_wait_sec = max_wait_sec
         self.retries = retries
-        self._open = opener or urllib.request.urlopen
+        self._open = opener or _no_redirect_open
         self._sleep = sleep
         self._clock = clock
 

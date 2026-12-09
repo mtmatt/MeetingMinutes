@@ -100,11 +100,45 @@ export function securitySettingsMeta() {
 
 // ---------------------------------------------------------------- addresses
 
-/** "::ffff:1.2.3.4" → "1.2.3.4"; anything else as it is, lower-cased. */
+/** Format a 128-bit IPv6 address in RFC 5952 canonical compressed form. */
+function formatIpv6(n: bigint): string {
+  const groups = Array.from({ length: 8 }, (_, i) => Number((n >> BigInt((7 - i) * 16)) & 0xffffn));
+  // IPv4-mapped IPv6 (::ffff:a.b.c.d) → plain IPv4.
+  if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0xffff) {
+    return `${(groups[6]! >> 8) & 0xff}.${groups[6]! & 0xff}.${(groups[7]! >> 8) & 0xff}.${groups[7]! & 0xff}`;
+  }
+  let bestStart = -1;
+  let bestLen = 0;
+  for (let i = 0; i < 8; ) {
+    if (groups[i] !== 0) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < 8 && groups[j] === 0) j++;
+    if (j - i > bestLen && j - i >= 2) {
+      bestStart = i;
+      bestLen = j - i;
+    }
+    i = j;
+  }
+  const hex = groups.map((g) => g.toString(16));
+  if (bestStart === -1) return hex.join(":");
+  const left = hex.slice(0, bestStart).join(":");
+  const right = hex.slice(bestStart + bestLen).join(":");
+  return `${left}::${right}`;
+}
+
+/** "::ffff:1.2.3.4" → "1.2.3.4"; IPv6 in RFC 5952 canonical form; anything else lower-cased. */
 export function normalizeIp(ip: string): string {
   const a = ip.trim().toLowerCase();
   const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a);
-  return m ? m[1]! : a;
+  if (m) return m[1]!;
+  if (isIP(a) === 6) {
+    const parsed = ipToBigInt(a);
+    if (parsed && parsed.v === 6) return formatIpv6(parsed.n);
+  }
+  return a;
 }
 
 function ipToBigInt(ip: string): { v: 4 | 6; n: bigint } | null {
@@ -251,6 +285,19 @@ export function recordEvent(kind: EventKind, input: EventInput): void {
   }
 }
 
+const unknownAccountAlerts = new Map<string, number>();
+
+function canAlertUnknownAccount(username: string, t: number): boolean {
+  const cutoff = t - 60 * 60_000;
+  for (const [u, at] of unknownAccountAlerts) {
+    if (at < cutoff) unknownAccountAlerts.delete(u);
+  }
+  if (unknownAccountAlerts.has(username)) return true;
+  if (unknownAccountAlerts.size >= 3) return false;
+  unknownAccountAlerts.set(username, t);
+  return true;
+}
+
 function react(kind: EventKind, ip: string, username: string, input: EventInput) {
   const s = securitySettings();
   const since = now() - WINDOW_MS;
@@ -284,12 +331,15 @@ function react(kind: EventKind, ip: string, username: string, input: EventInput)
         )
         .get({ u: username, since })?.n ?? 0;
     if (n >= ACCOUNT_ATTACK) {
-      alert(`account:${username}`, {
-        subject: `Repeated wrong passwords for "${username}"`,
-        zh: `帳號「${username}」密碼連續輸入錯誤`,
-        body: `${n} wrong passwords for the account "${username}" in 15 minutes (the latest from ${ip}). Sign-ins for it are being slowed down. Make sure its owner uses a long password.`,
-        bodyZh: `帳號「${username}」在 15 分鐘內有 ${n} 次密碼錯誤（最近一次來自 ${ip}），系統已減緩這個帳號的登入嘗試。請提醒帳號擁有者使用夠長的密碼。`,
-      });
+      const exists = !!db.query<{ id: string }, { u: string }>("SELECT id FROM users WHERE lower(username) = $u LIMIT 1").get({ u: username });
+      if (exists || canAlertUnknownAccount(username, now())) {
+        alert(`account:${username}`, {
+          subject: `Repeated wrong passwords for "${username}"`,
+          zh: `帳號「${username}」密碼連續輸入錯誤`,
+          body: `${n} wrong passwords for the account "${username}" in 15 minutes (the latest from ${ip}). Sign-ins for it are being slowed down. Make sure its owner uses a long password.`,
+          bodyZh: `帳號「${username}」在 15 分鐘內有 ${n} 次密碼錯誤（最近一次來自 ${ip}），系統已減緩這個帳號的登入嘗試。請提醒帳號擁有者使用夠長的密碼。`,
+        });
+      }
     }
   }
   if (kind === "payment_signature") {

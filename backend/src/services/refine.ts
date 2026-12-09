@@ -9,6 +9,7 @@ import { estimateTokens } from "./localSummary";
 import { DEFAULT_OPTIONS, enqueueAutoSummary, getMeeting, touchMeeting } from "./meetings";
 import { deleteSetting, readSetting, settingMeta, writeSetting } from "./settingsStore";
 import { anthropicClient, providerKey, providerKeyValues } from "./summaryApis";
+import { MODEL_NAME } from "./summarySettings";
 import { toTaiwanTraditional } from "./zhTW";
 
 /**
@@ -29,7 +30,7 @@ import { toTaiwanTraditional } from "./zhTW";
 export const refineSettingsSchema = z.object({
   enabled: z.boolean(),
   /** Anthropic model id. */
-  model: z.string().trim().min(1).max(100),
+  model: z.string().trim().min(1).max(100).regex(MODEL_NAME, "Enter a valid model name."),
 });
 export type RefineSettings = z.infer<typeof refineSettingsSchema>;
 

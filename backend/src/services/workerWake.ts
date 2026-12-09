@@ -4,9 +4,10 @@ import { db, now } from "../db";
 import { parseJson } from "../lib/util";
 import { deleteSetting, readSetting, writeSetting } from "./settingsStore";
 import { config } from "../config";
+import { safeFetch } from "../lib/safeFetch";
 import { onTransferSettled, transferFor } from "./mediaTransfer";
 import { getMeeting } from "./meetings";
-import { assertSafeHost, isForbiddenHost, isLoopbackUrl } from "./summarySettings";
+import { isForbiddenHost, isLoopbackUrl, isPrivateUrl } from "./summarySettings";
 import { type WorkerCapabilities, canRun } from "./transcriberSettings";
 import { effectiveSettings, fallbackDelaySec } from "./workerProfiles";
 
@@ -54,7 +55,7 @@ export const wakeUrlSchema = z
     }
     if (url.username || url.password || isForbiddenHost(u)) return false;
     if (config.isTest && url.protocol === "http:" && isLoopbackUrl(u)) return true;
-    return url.protocol === "https:" && !isLoopbackUrl(u);
+    return url.protocol === "https:" && !isLoopbackUrl(u) && !isPrivateUrl(u);
   }, "The wake-up address must be https:// on another machine, such as https://…-wake.modal.run.");
 
 interface WakeState {
@@ -154,14 +155,17 @@ export async function wakeWorker(
   if (remember) states.set(keyId, state);
   let result: { ok: boolean; status: number | null; error: string | null; running?: boolean };
   try {
-    await assertSafeHost(url, { allowLoopback: config.isTest && isLoopbackUrl(url) });
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-MM-Wake": wakeSignature(key.token_hash, keyId, t) },
-      body: JSON.stringify({ worker: keyId, reason }),
-      signal: AbortSignal.timeout(20_000),
-      redirect: "error",
-    });
+    const allowLocal = config.isTest && isLoopbackUrl(url);
+    const res = await safeFetch(
+      url,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-MM-Wake": wakeSignature(key.token_hash, keyId, t) },
+        body: JSON.stringify({ worker: keyId, reason }),
+        signal: AbortSignal.timeout(20_000),
+      },
+      { allowLoopback: allowLocal, allowPrivate: allowLocal },
+    );
     // Only the status, and from a success whether a run was already starting: nothing the other
     // side says is echoed to the page or the log.
     const running = res.ok ? await alreadyRunning(res) : false;

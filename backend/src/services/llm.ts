@@ -1,7 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { config } from "../config";
+import { safeFetch } from "../lib/safeFetch";
 import { anthropicClient, PROVIDER_INFO, type ApiProvider } from "./summaryApis";
-import { assertSafeHost, type LocalModelSettings } from "./summarySettings";
+import { isLoopbackUrl, type LocalModelSettings } from "./summarySettings";
 
 /**
  * Where a summary is written: a model server set up on the admin page, or a
@@ -129,10 +130,26 @@ export interface ModelInfo {
 }
 
 const PROBE_TIMEOUT_MS = 8000;
+const MAX_ERROR_BYTES = 64 * 1024;
+const MAX_JSON_BYTES = 4 * 1024 * 1024;
+const MAX_STREAM_LINE_CHARS = 1024 * 1024;
+
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
 
 function apiKeyHeaders(s: ChatTarget): Record<string, string> {
   if (s.apiKey) return { Authorization: `Bearer ${s.apiKey}` };
-  return s.api === "openai" && config.llm.apiKey ? { Authorization: `Bearer ${config.llm.apiKey}` } : {};
+  // Never send .env's LLM_API_KEY to an arbitrary external host typed into the admin UI:
+  // allow only loopback servers (local vLLM/llama.cpp on any port) or the exact origin configured in LLM_BASE_URL.
+  if (s.api === "openai" && config.llm.apiKey && (isLoopbackUrl(s.baseUrl) || sameOrigin(s.baseUrl, config.llm.baseUrl))) {
+    return { Authorization: `Bearer ${config.llm.apiKey}` };
+  }
+  return {};
 }
 
 /** OpenAI-style path, whether or not the configured address already ends in /v1. */
@@ -148,8 +165,43 @@ function unreachable(s: ChatTarget, e: unknown): LlmError {
   return new LlmError(`Cannot reach the local model server at ${s.baseUrl}${cause}.${how} or choose another model in Admin → Summary model.`);
 }
 
+/** Read a response body as UTF-8 up to `maxBytes` so an anomalous server cannot exhaust memory. */
+async function readBoundedText(res: Response, maxBytes: number, truncate = false): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (total + value.byteLength > maxBytes) {
+        if (truncate) {
+          const keep = maxBytes - total;
+          if (keep > 0) chunks.push(value.subarray(0, keep));
+          await reader.cancel().catch(() => {});
+          break;
+        }
+        await reader.cancel().catch(() => {});
+        throw new LlmError(`The model server response exceeded ${Math.round(maxBytes / 1024)} KB.`);
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder().decode(out);
+}
+
 async function errorText(res: Response): Promise<string> {
-  const raw = await res.text().catch(() => "");
+  const raw = await readBoundedText(res, MAX_ERROR_BYTES, true).catch(() => "");
   try {
     const parsed = JSON.parse(raw);
     const j = Array.isArray(parsed) ? parsed[0] : parsed;
@@ -174,49 +226,43 @@ function keyRejected(s: ChatTarget, detail: string, status?: number): LlmError {
 }
 
 async function post(s: ChatTarget, url: string, body: unknown, signal?: AbortSignal): Promise<Response> {
-  if (!s.provider) {
-    try {
-      await assertSafeHost(url, { allowLoopback: true });
-    } catch (e) {
-      throw new LlmError(e instanceof Error ? e.message : String(e));
-    }
-  }
+  const init = {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream, application/x-ndjson", ...apiKeyHeaders(s) },
+    body: JSON.stringify(body),
+    signal,
+  };
   try {
-    return await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream, application/x-ndjson", ...apiKeyHeaders(s) },
-      body: JSON.stringify(body),
-      signal,
-      redirect: "error",
-    });
+    if (!s.provider) return await safeFetch(url, init, { allowLoopback: true });
+    return await fetch(url, { ...init, redirect: "error" });
   } catch (e) {
     if (signal?.aborted) throw new LlmError("Canceled.");
+    if (e instanceof Error && e.message.startsWith("Refused:")) throw new LlmError(e.message);
     throw unreachable(s, e);
   }
 }
 
 async function getJson<T>(s: ChatTarget, url: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
-  if (!s.provider) {
-    try {
-      await assertSafeHost(url, { allowLoopback: true });
-    } catch (e) {
-      throw new LlmError(e instanceof Error ? e.message : String(e));
-    }
-  }
+  const req = {
+    method: init.method ?? "GET",
+    headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers ?? apiKeyHeaders(s)) },
+    body: init.body ? JSON.stringify(init.body) : undefined,
+    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+  };
   let res: Response;
   try {
-    res = await fetch(url, {
-      method: init.method ?? "GET",
-      headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers ?? apiKeyHeaders(s)) },
-      body: init.body ? JSON.stringify(init.body) : undefined,
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      redirect: "error",
-    });
+    res = !s.provider ? await safeFetch(url, req, { allowLoopback: true }) : await fetch(url, { ...req, redirect: "error" });
   } catch (e) {
+    if (e instanceof Error && e.message.startsWith("Refused:")) throw new LlmError(e.message);
     throw unreachable(s, e);
   }
   if (!res.ok) throw new LlmError(await errorText(res), res.status);
-  return (await res.json()) as T;
+  const raw = await readBoundedText(res, MAX_JSON_BYTES);
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new LlmError(`${capital(who(s))} returned invalid JSON.`);
+  }
 }
 
 /** Lines of a streamed response body (NDJSON or server-sent events). */
@@ -231,6 +277,9 @@ async function* lines(res: Response): AsyncGenerator<string> {
       const line = buf.slice(0, nl).trim();
       buf = buf.slice(nl + 1);
       if (line) yield line;
+    }
+    if (buf.length > MAX_STREAM_LINE_CHARS) {
+      throw new LlmError("The model server sent an unexpectedly long stream line.");
     }
   }
   buf += decoder.decode();
@@ -476,6 +525,9 @@ async function anthropicModelInfo(s: ChatTarget): Promise<ModelInfo> {
 async function geminiModelInfo(s: ChatTarget): Promise<ModelInfo> {
   if (!s.apiKey) throw new LlmError("Set GEMINI_API_KEY or GOOGLE_API_KEY in the server's .env and restart it.");
   const id = s.model.replace(/^models\//, "");
+  if (!id || id === "." || id === ".." || id.includes("/")) {
+    throw new LlmError(`Invalid Google Gemini model name "${s.model}".`, 400);
+  }
   const nativeBase = s.baseUrl.replace(/\/openai$/, "");
   let m: { inputTokenLimit?: number; outputTokenLimit?: number; thinking?: boolean };
   try {
