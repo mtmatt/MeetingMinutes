@@ -39,7 +39,14 @@ dir="$PROJECT_DIR/data/tls"
 mkdir -p "$dir"
 umask 077
 
-owner=$(stat -c %U "$PROJECT_DIR" 2>/dev/null || echo root)
+owner=$(awk -F= '/^User=/{print $2; exit}' /etc/systemd/system/meetingminutes-web.service 2>/dev/null || true)
+if [ -z "$owner" ] || [ "$owner" = root ]; then
+  if [ -d "$PROJECT_DIR/data" ]; then
+    data_owner=$(stat -c %U "$PROJECT_DIR/data" 2>/dev/null || echo root)
+    [ "$data_owner" != root ] && [ "$data_owner" != UNKNOWN ] && owner="$data_owner"
+  fi
+fi
+[ -z "$owner" ] && owner=$(stat -c %U "$PROJECT_DIR" 2>/dev/null || echo root)
 if [ "$(id -u)" = 0 ] && [ "$owner" != root ] && [ "$owner" != UNKNOWN ] && id -u "$owner" >/dev/null 2>&1; then
   group=$(id -gn "$owner")
   # Keep data/tls owned by root:$group (0750) so the service user can read the

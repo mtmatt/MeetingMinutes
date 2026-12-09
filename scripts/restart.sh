@@ -23,8 +23,16 @@ PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 UNIT=meetingminutes-web.service
 
-# The project's owner, when root runs this for another user's installation.
-OWNER=$(stat -c %U "$PROJECT_DIR" 2>/dev/null || echo root)
+# The service user, when root runs this for another user's installation
+# (supports both setup-user.sh and root-owned code with non-root data/).
+OWNER=$(awk -F= '/^User=/{print $2; exit}' "/etc/systemd/system/$UNIT" 2>/dev/null || true)
+if [ -z "$OWNER" ] || [ "$OWNER" = root ]; then
+  if [ -d "$PROJECT_DIR/data" ]; then
+    DATA_OWNER=$(stat -c %U "$PROJECT_DIR/data" 2>/dev/null || echo root)
+    [ "$DATA_OWNER" != root ] && [ "$DATA_OWNER" != UNKNOWN ] && OWNER="$DATA_OWNER"
+  fi
+fi
+[ -z "$OWNER" ] && OWNER=$(stat -c %U "$PROJECT_DIR" 2>/dev/null || echo root)
 for_owner() {
   [ "$(id -u)" = 0 ] && [ "$OWNER" != root ] && [ "$OWNER" != UNKNOWN ] && id -u "$OWNER" >/dev/null 2>&1
 }

@@ -9,8 +9,14 @@ if [ "$(id -u)" = 0 ]; then
   echo "warning: the web server is running as root; a dedicated user is safer (docs/deploy.md, \"Running as a normal user\": scripts/setup-user.sh)" >&2
 fi
 # .env holds secrets (worker token, HF token): readable by this user only.
-if [ -f .env ] && [ -n "$(find .env -perm /077 2>/dev/null)" ]; then
-  chmod go-rwx .env && echo "==> Restricted .env to this user (it holds secrets)"
+# When .env is owned by root (root:<service-group>, mode 640), leave its mode alone.
+if [ -f .env ]; then
+  env_uid=$(stat -c %u .env 2>/dev/null || stat -f %u .env 2>/dev/null || echo "")
+  if [ "$env_uid" = "$(id -u)" ] && [ -n "$(find .env -perm /077 2>/dev/null)" ]; then
+    chmod go-rwx .env && echo "==> Restricted .env to this user (it holds secrets)"
+  elif [ -n "$(find .env -perm /007 2>/dev/null)" ]; then
+    echo "warning: .env is world-readable; run chmod 640 .env (or 600) as its owner" >&2
+  fi
 fi
 export PATH="$HOME/.bun/bin:$PATH"
 

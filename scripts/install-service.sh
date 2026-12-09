@@ -70,6 +70,12 @@ fi
 # scp -p, a tar) can belong to a user ID with no account here, which stat names
 # "UNKNOWN".
 OWNER_UID=$(stat -c %u "$PROJECT_DIR")
+# When the code is owned by root (for root `git pull`) while data/ belongs to a
+# dedicated service user, keep running the service as that dedicated user.
+if [ "$OWNER_UID" = 0 ] && [ -d "$PROJECT_DIR/data" ]; then
+  DATA_UID=$(stat -c %u "$PROJECT_DIR/data")
+  [ "$DATA_UID" != 0 ] && OWNER_UID="$DATA_UID"
+fi
 NAME=$(getent passwd "$OWNER_UID" | cut -d: -f1 || true)
 if [ -z "$NAME" ]; then
   cat >&2 <<EOF
