@@ -392,10 +392,10 @@ export function occupiedPaidSlotsExcluding(userId: string, at = now()): number {
     .get({ u: userId, t: at, since: at - PENDING_SLOT_HOLD_MS })!.n;
 }
 
-export function paidUsersCapacity(at = now()): { maxPaidUsers: number | null; activePaidUsers: number; full: boolean; spotsLeft: number | null } {
+export function paidUsersCapacity(at = now()): { maxPaidUsers: number | null; activePaidUsers: number; full: boolean } {
   const max = billingSettings().maxPaidUsers;
   const active = activePaidUserCount(at);
-  return { maxPaidUsers: max, activePaidUsers: active, full: max != null && active >= max, spotsLeft: max == null ? null : Math.max(0, max - active) };
+  return { maxPaidUsers: max, activePaidUsers: active, full: max != null && active >= max };
 }
 
 /** A person's plans with something left, the one ending first first. */

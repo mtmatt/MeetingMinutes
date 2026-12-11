@@ -151,7 +151,6 @@ function Packages({ b, preview = false }: { b: BillingInfo; preview?: boolean })
   const [agreed, setAgreed] = useState(false);
   const needsAgreement = !!b.termsUrl;
   const blockedByCap = !preview && !!b.paidUsersFull && b.plans.length === 0;
-  const spotsLeft = b.spotsLeft ?? null;
 
   if (b.packages.length === 0 || (!b.onSale && !preview)) {
     return (
@@ -184,7 +183,6 @@ function Packages({ b, preview = false }: { b: BillingInfo; preview?: boolean })
         <h2>{t("billing.buy")}</h2>
         {b.testMode && <span className="pill warn">{t("billing.testMode")}</span>}
         {preview && !b.onSale && <span className="pill">{t("billing.previewNotOnSale")}</span>}
-        {spotsLeft != null && spotsLeft > 0 && <span className="pill">{t("billing.spotsLeft", { n: spotsLeft })}</span>}
       </div>
       {blockedByCap && (
         <div className="billing-banner warn" role="status">

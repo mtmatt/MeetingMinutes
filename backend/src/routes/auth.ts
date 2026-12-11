@@ -153,7 +153,6 @@ authRoutes.get("/pricing", (c) => {
   return c.json({
     onSale: s.enabled && s.packages.length > 0,
     paidUsersFull: cap.full,
-    spotsLeft: cap.spotsLeft,
     currency: "TWD",
     packages: s.packages.map((p) => ({ id: p.id, points: p.points, price: p.price, validDays: p.validDays, name: p.name })),
     rates: s.rates,

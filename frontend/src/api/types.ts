@@ -652,8 +652,6 @@ export interface PublicPricing {
   /** Packages can be bought now (otherwise they are shown as coming). */
   onSale: boolean;
   paidUsersFull?: boolean;
-  /** Remaining paid-user spots when a cap is configured; null = unlimited. */
-  spotsLeft?: number | null;
   currency: "TWD";
   packages: CreditPackage[];
   rates: Rates;
@@ -712,7 +710,6 @@ export interface BillingInfo {
   rates: Rates;
   onSale: boolean;
   paidUsersFull?: boolean;
-  spotsLeft?: number | null;
   /** ECPay's test system: nothing is really charged. */
   testMode: boolean;
   packages: CreditPackage[];

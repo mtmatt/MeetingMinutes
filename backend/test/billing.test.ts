@@ -228,7 +228,7 @@ describe("the public price list", () => {
       { id: "m300", points: 300, price: 600, validDays: 30, name: "" },
     ]);
     expect(p.rates).toEqual({ perMinute: 1, perKInput: 0.1, perKOutput: 0.5 });
-    expect(Object.keys(p).sort()).toEqual(["contact", "currency", "methods", "onSale", "packages", "paidUsersFull", "rates", "seller", "spotsLeft", "termsUrl"]);
+    expect(Object.keys(p).sort()).toEqual(["contact", "currency", "methods", "onSale", "packages", "paidUsersFull", "rates", "seller", "termsUrl"]);
   });
 
   test("packages show before the sale opens, marked as not on sale", async () => {
@@ -648,8 +648,15 @@ describe("admin", () => {
 
       // Now activePaidUsers == limit: pricing/state report full, new sign-ups & buyer 2 are blocked.
       const pub = (await (await new Client().get("/api/auth/pricing")).json()) as any;
-      expect(pub).toMatchObject({ paidUsersFull: true, spotsLeft: 0 });
+      expect(pub).toMatchObject({ paidUsersFull: true });
+      expect("spotsLeft" in pub).toBe(false);
       expect("activePaidUsers" in pub).toBe(false);
+      expect("maxPaidUsers" in pub).toBe(false);
+      const buyer2Billing = (await (await buyer2.get("/api/billing")).json()) as any;
+      expect(buyer2Billing).toMatchObject({ paidUsersFull: true });
+      expect("spotsLeft" in buyer2Billing).toBe(false);
+      expect("activePaidUsers" in buyer2Billing).toBe(false);
+      expect("maxPaidUsers" in buyer2Billing).toBe(false);
       const state = (await (await new Client().get("/api/auth/state")).json()) as any;
       expect(state.registrationFull).toBe(true);
       const reg = await new Client().post("/api/auth/register", {

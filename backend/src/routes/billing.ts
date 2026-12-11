@@ -61,7 +61,6 @@ billingRoutes.get("/", (c) => {
     rates: s.rates,
     onSale: billingOpen(),
     paidUsersFull: cap.full,
-    spotsLeft: cap.spotsLeft,
     // ECPay's test system: nothing is really charged.
     testMode: config.ecpay.mode === "stage",
     packages: s.packages,
