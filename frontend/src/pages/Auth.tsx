@@ -174,7 +174,7 @@ export function LoginPage() {
           )}
         </div>
         <div className="field">
-          <label htmlFor="username">{t("auth.username")}</label>
+          <label htmlFor="username">{t("auth.usernameOrEmail")}</label>
           <input
             id="username"
             className="input"

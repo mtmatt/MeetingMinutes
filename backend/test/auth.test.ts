@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { db } from "../src/db";
 import { Client, adminClient, memberClient } from "./helpers";
 
 describe("sessions and CSRF", () => {
@@ -43,6 +44,25 @@ describe("sessions and CSRF", () => {
     // Even the right password is refused while locked.
     const right = await c.post("/api/auth/login", { username: "locky", password: "member password 123" });
     expect(right.status).toBe(429);
+  });
+
+  test("signs in with email address (case-insensitive) and shares brute-force lockout with username", async () => {
+    await memberClient("emaillogin");
+    db.query("UPDATE users SET email = 'emaillogin@example.com', email_verified_at = 1 WHERE username = 'emaillogin'").run();
+    const c = new Client();
+    // Sign in by email (mixed case).
+    const ok = await c.post("/api/auth/login", { username: "EmailLogin@Example.COM", password: "member password 123" });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as any).user.username).toBe("emaillogin");
+
+    // Shared lockout: 4 wrong attempts by username + 4 by email lock out BOTH.
+    await memberClient("sharedlock");
+    db.query("UPDATE users SET email = 'sharedlock@example.com', email_verified_at = 1 WHERE username = 'sharedlock'").run();
+    const a = new Client();
+    for (let i = 0; i < 4; i++) expect((await a.post("/api/auth/login", { username: "sharedlock", password: "wrong!" })).status).toBe(401);
+    for (let i = 0; i < 4; i++) expect((await a.post("/api/auth/login", { username: "sharedlock@example.com", password: "wrong!" })).status).toBe(401);
+    expect((await a.post("/api/auth/login", { username: "sharedlock@example.com", password: "member password 123" })).status).toBe(429);
+    expect((await a.post("/api/auth/login", { username: "sharedlock", password: "member password 123" })).status).toBe(429);
   });
 });
 

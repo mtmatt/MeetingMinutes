@@ -64,7 +64,7 @@ function setSessionCookie(c: any, token: string) {
 }
 
 const credentials = z.object({
-  username: z.string().trim().min(1).max(64),
+  username: z.string().trim().min(1).max(254),
   password: z.string().min(1).max(1024),
 });
 
@@ -299,21 +299,25 @@ authRoutes.post("/setup", async (c) => {
 authRoutes.post("/login", async (c) => {
   const ip = c.get("clientIp");
   const input = await body(c, credentials, SMALL_JSON_LIMIT_BYTES);
-  const userKey = input.username.toLowerCase();
-  c.set("attemptedUser", userKey);
-  const retry = Math.max(loginIpLimiter.check(ip), loginUserLimiter.check(userKey));
+  const byEmail = input.username.includes("@");
+  const rawKey = byEmail ? normalizeEmail(input.username) : input.username.toLowerCase();
+  const user = byEmail ? findUserByEmail(rawKey) : findUserByUsername(input.username);
+  const accountKey = user ? user.username.toLowerCase() : rawKey;
+  c.set("attemptedUser", accountKey);
+  const retry = Math.max(loginIpLimiter.check(ip), loginUserLimiter.check(rawKey), loginUserLimiter.check(accountKey));
   if (retry) {
     c.header("Retry-After", String(retry));
     httpError(429, `Too many failed sign-in attempts. Try again in ${Math.ceil(retry / 60)} min.`, "rate_limited");
   }
-  const user = findUserByUsername(input.username);
   const ok = await verifyPassword(input.password, user?.password_hash ?? null);
   if (!ok || !user || user.disabled) {
     loginIpLimiter.hit(ip);
-    loginUserLimiter.hit(userKey);
+    loginUserLimiter.hit(rawKey);
+    if (accountKey !== rawKey) loginUserLimiter.hit(accountKey);
     httpError(401, "Incorrect username or password.", "bad_credentials");
   }
-  loginUserLimiter.reset(userKey);
+  loginUserLimiter.reset(rawKey);
+  loginUserLimiter.reset(accountKey);
   if (awaitingVerification(user)) {
     httpError(403, "Confirm your email address first: open the link in the message we sent.", "email_unverified", { email: user.email });
   }
