@@ -5,7 +5,7 @@ import { requireUser } from "../auth/middleware";
 import { RateLimiter } from "../auth/ratelimit";
 import { db } from "../db";
 import { httpError } from "../lib/util";
-import { activeGrants, availableCredits, heldCredits, ledger, publicGrant, publicLedgerEntry } from "../services/credits";
+import { activeGrants, availableCredits, heldCredits, ledger, occupiedPaidSlotsExcluding, paidUsersCapacity, publicGrant, publicLedgerEntry, userHasActivePlan } from "../services/credits";
 import { billingSettings } from "../services/billingSettings";
 import {
   applyPaymentInfo,
@@ -45,6 +45,7 @@ billingRoutes.use(requireUser);
 billingRoutes.get("/", (c) => {
   const user = c.get("user");
   const s = billingSettings();
+  const cap = paidUsersCapacity();
   const orders = db
     .query<OrderRow, { u: string }>("SELECT * FROM payment_orders WHERE user_id = $u ORDER BY created_at DESC LIMIT 30")
     .all({ u: user.id });
@@ -59,6 +60,8 @@ billingRoutes.get("/", (c) => {
     // Allowance used per minute of recording and per thousand summary tokens read and written.
     rates: s.rates,
     onSale: billingOpen(),
+    paidUsersFull: cap.full,
+    spotsLeft: cap.spotsLeft,
     // ECPay's test system: nothing is really charged.
     testMode: config.ecpay.mode === "stage",
     packages: s.packages,
@@ -87,8 +90,14 @@ billingRoutes.post("/orders", async (c) => {
   if (!pkg) httpError(404, "That plan is no longer offered.", "not_found");
   const retry = orderLimiter.check(user.id);
   if (retry) httpError(429, `Too many orders. Try again in ${Math.ceil(retry / 60)} min.`, "rate_limited");
-  orderLimiter.hit(user.id);
-  const order = createOrder(user.id, pkg, mailLocale(input.locale ?? user.locale), terms ? { version: termsUpdatedAt() } : null);
+  const max = billingSettings().maxPaidUsers;
+  const order = db.transaction(() => {
+    if (max != null && !userHasActivePlan(user.id) && occupiedPaidSlotsExcluding(user.id) >= max) {
+      httpError(409, "Paid user capacity has been reached. New purchases are temporarily paused.", "paid_users_full");
+    }
+    orderLimiter.hit(user.id);
+    return createOrder(user.id, pkg, mailLocale(input.locale ?? user.locale), terms ? { version: termsUpdatedAt() } : null);
+  })();
   return c.json({ order: publicOrder(order), checkout: checkoutForm(order, siteBase(c.req.url)) }, 201);
 });
 

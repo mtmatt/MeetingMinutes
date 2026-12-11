@@ -138,6 +138,8 @@ export const api = {
       siteOrigin?: string | null;
       /** People may create their own accounts. */
       registration?: boolean;
+      /** Registration is open, but the paid-user cap has been reached. */
+      registrationFull?: boolean;
       /** "Forgot password" can email a link. */
       passwordReset?: boolean;
       /** The terms of sale: "/terms" on this site, an outside address, or null. */

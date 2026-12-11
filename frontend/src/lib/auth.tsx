@@ -35,6 +35,8 @@ interface AuthValue {
   siteOrigin: string | null;
   /** People may create their own accounts. */
   registration: boolean;
+  /** Registration is open, but the paid-user cap has been reached. */
+  registrationFull: boolean;
   /** "Forgot password" emails a link (else: ask the administrator). */
   passwordReset: boolean;
   /** The terms of sale: "/terms" on this site, an outside address, or null. */
@@ -111,6 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     externalWorkers: !!q.data?.externalWorkers,
     siteOrigin: q.data?.siteOrigin ?? null,
     registration: !!q.data?.registration,
+    registrationFull: !!q.data?.registrationFull,
     passwordReset: !!q.data?.passwordReset,
     termsUrl: q.data?.termsUrl ?? null,
     setUser: (u) => {

@@ -54,6 +54,8 @@ export const billingSettingsSchema = z
     methods: z.array(z.enum(PAYMENT_METHODS)).min(1),
     /** Terms of sale and refund policy, linked on the purchase page. */
     termsUrl: z.union([z.literal(""), z.url({ protocol: /^https?$/ }).max(500)]),
+    /** Maximum active paid (prepaid) users allowed at once; null = unlimited. Existing active paid users can still renew. */
+    maxPaidUsers: z.number().int().min(1).max(100_000).nullable().default(null),
   })
   .refine((s) => new Set(s.packages.map((p) => p.id)).size === s.packages.length, { message: "Package ids must differ.", path: ["packages"] })
   .refine((s) => !s.enabled || s.packages.length > 0, { message: "Add at least one plan before putting plans on sale.", path: ["packages"] });
@@ -69,6 +71,7 @@ export function defaultBillingSettings(): BillingSettings {
     packages: [],
     methods: [...PAYMENT_METHODS],
     termsUrl: "",
+    maxPaidUsers: null,
   };
 }
 

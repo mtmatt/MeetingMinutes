@@ -68,16 +68,18 @@
     if (!b || typeof b !== 'object') return;
     var pkgs = Array.isArray(b.packages) ? b.packages.filter(function (p) { return p && p.points > 0 && p.price >= 0; }) : [];
     var onSale = b.onSale !== false;
+    var full = b.paidUsersFull === true;
     var r = b.rates || {};
 
     // the plans
     $all('[data-prices]').forEach(function (list) {
       list.textContent = '';
-      pkgs.forEach(function (p) { list.append(packageRow(p, onSale, r)); });
+      pkgs.forEach(function (p) { list.append(packageRow(p, onSale && !full, r)); });
       list.hidden = pkgs.length === 0;
     });
     show('[data-prices-none]', pkgs.length === 0);
     show('[data-sale-soon]', pkgs.length > 0 && !onSale);
+    show('[data-sale-full]', pkgs.length > 0 && onSale && full);
 
     // "服務方案 NT$100 起": the cheapest plan
     if (pkgs.length) {

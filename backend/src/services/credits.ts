@@ -338,6 +338,66 @@ export interface GrantRow {
   item_name?: string | null;
 }
 
+/** How long an unpaid pending checkout order reserves a paid-user slot against concurrent buyers. */
+export const PENDING_SLOT_HOLD_MS = 15 * 60_000;
+
+/** Prepaid, non-disabled accounts that currently have an active (unexpired, remaining > 0) plan. */
+export function activePaidUserCount(at = now()): number {
+  return db
+    .query<{ n: number }, { t: number }>(
+      `SELECT COUNT(DISTINCT u.id) AS n
+         FROM users u
+         JOIN credit_grants g ON g.user_id = u.id
+        WHERE u.billing = 'prepaid'
+          AND u.disabled = 0
+          AND g.remaining > 0
+          AND (g.expires_at IS NULL OR g.expires_at > $t)`,
+    )
+    .get({ t: at })!.n;
+}
+
+/** True when this user already holds an active plan (so they already occupy a paid-user slot and may renew freely). */
+export function userHasActivePlan(userId: string, at = now()): boolean {
+  return !!db
+    .query<{ id: number }, { u: string; t: number }>(
+      `SELECT id FROM credit_grants
+        WHERE user_id = $u AND remaining > 0 AND (expires_at IS NULL OR expires_at > $t)
+        LIMIT 1`,
+    )
+    .get({ u: userId, t: at });
+}
+
+/**
+ * Active paid users plus distinct other prepaid users who started a checkout
+ * within the last 15 minutes, excluding `userId` (so retrying one's own
+ * abandoned checkout never blocks oneself, while concurrent buyers cannot oversell).
+ */
+export function occupiedPaidSlotsExcluding(userId: string, at = now()): number {
+  return db
+    .query<{ n: number }, { u: string; t: number; since: number }>(
+      `SELECT COUNT(DISTINCT id) AS n FROM (
+         SELECT u.id AS id
+           FROM users u
+           JOIN credit_grants g ON g.user_id = u.id
+          WHERE u.id != $u AND u.billing = 'prepaid' AND u.disabled = 0
+            AND g.remaining > 0 AND (g.expires_at IS NULL OR g.expires_at > $t)
+         UNION
+         SELECT u.id AS id
+           FROM users u
+           JOIN payment_orders o ON o.user_id = u.id
+          WHERE u.id != $u AND u.billing = 'prepaid' AND u.disabled = 0
+            AND o.status = 'pending' AND o.created_at > $since
+       )`,
+    )
+    .get({ u: userId, t: at, since: at - PENDING_SLOT_HOLD_MS })!.n;
+}
+
+export function paidUsersCapacity(at = now()): { maxPaidUsers: number | null; activePaidUsers: number; full: boolean; spotsLeft: number | null } {
+  const max = billingSettings().maxPaidUsers;
+  const active = activePaidUserCount(at);
+  return { maxPaidUsers: max, activePaidUsers: active, full: max != null && active >= max, spotsLeft: max == null ? null : Math.max(0, max - active) };
+}
+
 /** A person's plans with something left, the one ending first first. */
 export function activeGrants(userId: string): GrantRow[] {
   return db

@@ -651,6 +651,9 @@ export interface PlanGrant {
 export interface PublicPricing {
   /** Packages can be bought now (otherwise they are shown as coming). */
   onSale: boolean;
+  paidUsersFull?: boolean;
+  /** Remaining paid-user spots when a cap is configured; null = unlimited. */
+  spotsLeft?: number | null;
   currency: "TWD";
   packages: CreditPackage[];
   rates: Rates;
@@ -708,6 +711,8 @@ export interface BillingInfo {
   available: number | null;
   rates: Rates;
   onSale: boolean;
+  paidUsersFull?: boolean;
+  spotsLeft?: number | null;
   /** ECPay's test system: nothing is really charged. */
   testMode: boolean;
   packages: CreditPackage[];
@@ -833,6 +838,8 @@ export interface BillingSettings {
   packages: CreditPackage[];
   methods: PaymentMethod[];
   termsUrl: string;
+  /** Maximum active paid users; null = unlimited. */
+  maxPaidUsers: number | null;
 }
 
 export interface BillingAdminState {
@@ -840,7 +847,7 @@ export interface BillingAdminState {
   meta: { saved: boolean; updatedAt: number | null; updatedBy: string | null };
   mail: { configured: boolean; transport: "smtp" | "log"; server: string | null; from: string };
   ecpay: { mode: "stage" | "production"; merchantId: string; testShop: boolean; publicUrl: string | null };
-  stats: { paid: { mode: string; orders: number; amount: number; points: number }[]; prepaidAccounts: number; outstanding: number };
+  stats: { paid: { mode: string; orders: number; amount: number; points: number }[]; prepaidAccounts: number; activePaidUsers: number; outstanding: number };
 }
 
 export interface AdminOrder extends Order {

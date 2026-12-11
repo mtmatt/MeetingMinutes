@@ -5,7 +5,7 @@ import { applyPaymentInfo, applyResult, checkMacValue, getOrder, taipeiTime } fr
 import { addCredits, planEnd, transcriptionCost } from "../src/services/credits";
 import { outbox } from "../src/services/mail";
 import { mailIpLimiter, registerLimiter } from "../src/auth/ratelimit";
-import { Client, adminClient, memberClient, waitFor, worker } from "./helpers";
+import { Client, adminClient, app, memberClient, waitFor, worker } from "./helpers";
 
 const PASSWORD = "a long enough password";
 
@@ -228,7 +228,7 @@ describe("the public price list", () => {
       { id: "m300", points: 300, price: 600, validDays: 30, name: "" },
     ]);
     expect(p.rates).toEqual({ perMinute: 1, perKInput: 0.1, perKOutput: 0.5 });
-    expect(Object.keys(p).sort()).toEqual(["contact", "currency", "methods", "onSale", "packages", "rates", "seller", "termsUrl"]);
+    expect(Object.keys(p).sort()).toEqual(["contact", "currency", "methods", "onSale", "packages", "paidUsersFull", "rates", "seller", "spotsLeft", "termsUrl"]);
   });
 
   test("packages show before the sale opens, marked as not on sale", async () => {
@@ -607,5 +607,74 @@ describe("admin", () => {
     expect(lastMailTo("admin@example.com").subject).toContain("測試信");
     const orders = (await (await admin.get("/api/admin/orders?status=paid")).json()) as any;
     expect(orders.orders.every((o: any) => o.status === "paid")).toBe(true);
+  });
+
+  test("maxPaidUsers caps new paid users while allowing existing paid users to renew and freeing expired slots", async () => {
+    const admin = await openSignUp();
+    // Pre-create two prepaid users before applying the cap so we can test concurrent checkout & renewal.
+    const buyer1 = await signedUp("cap-buyer-1");
+    const buyer2 = await signedUp("cap-buyer-2");
+    const info = (await (await admin.get("/api/admin/billing")).json()) as any;
+    const baseActive: number = info.stats.activePaidUsers;
+    // Age out any pending orders left by earlier tests in this file so only active paid users occupy slots.
+    db.query("UPDATE payment_orders SET created_at = 1 WHERE status = 'pending'").run();
+    // Allow exactly ONE additional paid user beyond those created by earlier tests in this file.
+    const limit = baseActive + 1;
+    expect((await admin.req("PUT", "/api/admin/billing", { json: { ...info.settings, maxPaidUsers: limit } })).status).toBe(200);
+    try {
+      // Buyer 1 starts checkout (pending order reserves the last slot for 15 minutes).
+      const o1 = await buyer1.post("/api/billing/orders", { packageId: "m60" });
+      expect(o1.status).toBe(201);
+      const { order: order1 } = (await o1.json()) as any;
+      // Buyer 2 is blocked by buyer 1's active checkout hold (prevents concurrent overselling).
+      const o2Blocked = await buyer2.post("/api/billing/orders", { packageId: "m60" });
+      expect(o2Blocked.status).toBe(409);
+      expect(((await o2Blocked.json()) as any).code).toBe("paid_users_full");
+      // Buyer 1 retrying their own checkout is NOT blocked by themselves.
+      expect((await buyer1.post("/api/billing/orders", { packageId: "m60" })).status).toBe(201);
+
+      // Complete buyer 1's payment via signed ECPay webhook.
+      const notify = {
+        MerchantID: "3002607",
+        MerchantTradeNo: order1.id,
+        RtnCode: "1",
+        RtnMsg: "Succeeded",
+        TradeNo: "26010100000099",
+        TradeAmt: String(order1.amount),
+        PaymentType: "Credit_CreditCard",
+      };
+      const form = new URLSearchParams({ ...notify, CheckMacValue: checkMacValue(notify) });
+      expect((await app.fetch(new Request("http://mm.test/api/billing/ecpay/notify", { method: "POST", body: form }))).status).toBe(200);
+
+      // Now activePaidUsers == limit: pricing/state report full, new sign-ups & buyer 2 are blocked.
+      const pub = (await (await new Client().get("/api/auth/pricing")).json()) as any;
+      expect(pub).toMatchObject({ paidUsersFull: true, spotsLeft: 0 });
+      expect("activePaidUsers" in pub).toBe(false);
+      const state = (await (await new Client().get("/api/auth/state")).json()) as any;
+      expect(state.registrationFull).toBe(true);
+      const reg = await new Client().post("/api/auth/register", {
+        username: "cap-blocked-reg",
+        displayName: "Blocked",
+        email: "cap-blocked-reg@example.com",
+        password: "very strong password 1",
+      });
+      expect(reg.status).toBe(409);
+      expect(((await reg.json()) as any).code).toBe("paid_users_full");
+      expect((await buyer2.post("/api/billing/orders", { packageId: "m60" })).status).toBe(409);
+
+      // Existing active paid user (buyer 1) CAN still renew / buy another plan!
+      expect((await buyer1.post("/api/billing/orders", { packageId: "m60" })).status).toBe(201);
+
+      // Once buyer 1's plan expires, the slot opens back up automatically for buyer 2.
+      const b1Id = db.query<{ id: string }, []>("SELECT id FROM users WHERE username = 'cap-buyer-1'").get()!.id;
+      db.query("UPDATE credit_grants SET expires_at = 1 WHERE user_id = $u").run({ u: b1Id });
+      db.query("UPDATE payment_orders SET created_at = 1 WHERE user_id = $u AND status = 'pending'").run({ u: b1Id });
+      expect(((await (await new Client().get("/api/auth/pricing")).json()) as any).paidUsersFull).toBe(false);
+      expect((await buyer2.post("/api/billing/orders", { packageId: "m60" })).status).toBe(201);
+    } finally {
+      const b1Id = db.query<{ id: string }, []>("SELECT id FROM users WHERE username = 'cap-buyer-1'").get()?.id;
+      if (b1Id) db.query("UPDATE credit_grants SET remaining = 0 WHERE user_id = $u AND expires_at = 1").run({ u: b1Id });
+      await admin.req("PUT", "/api/admin/billing", { json: { ...info.settings, maxPaidUsers: null } });
+    }
   });
 });

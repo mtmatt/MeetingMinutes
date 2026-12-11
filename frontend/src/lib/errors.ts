@@ -39,6 +39,7 @@ const API_ERRORS: Record<string, TKey> = {
   mail_unavailable: "apiError.mailUnavailable",
   invalid_link: "apiError.invalidLink",
   billing_closed: "apiError.billingClosed",
+  paid_users_full: "apiError.paidUsersFull",
   payment_unreachable: "apiError.paymentUnreachable",
 };
 

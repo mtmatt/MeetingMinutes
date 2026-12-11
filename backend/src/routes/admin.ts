@@ -57,7 +57,7 @@ import {
   workerApiKeys,
 } from "../services/transcriberSettings";
 import type { AppEnv, MeetingRow, UserRow } from "../types";
-import { MILLI, addCredits, ledger, publicLedgerEntry } from "../services/credits";
+import { MILLI, activePaidUserCount, addCredits, ledger, publicLedgerEntry } from "../services/credits";
 import { billingSettings, billingSettingsMeta, billingSettingsSchema, saveBillingSettings } from "../services/billingSettings";
 import { listWakeState, setWakeUrl, wakeUrlSchema, wakeWorker } from "../services/workerWake";
 import { adminAnnouncements, announcementInput, createAnnouncement, deleteAnnouncement, updateAnnouncement } from "../services/announcements";
@@ -552,6 +552,7 @@ adminRoutes.get("/billing", (c) => {
     stats: {
       paid: paid.map((p) => ({ mode: p.mode, orders: p.n, amount: p.amount ?? 0, points: p.points ?? 0 })),
       prepaidAccounts: prepaid.n,
+      activePaidUsers: activePaidUserCount(),
       // Thousandths of a point.
       outstanding: prepaid.credits ?? 0,
     },

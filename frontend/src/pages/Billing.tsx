@@ -150,6 +150,8 @@ function Packages({ b, preview = false }: { b: BillingInfo; preview?: boolean })
   // With terms of sale, buying waits for the box to be ticked (it also waives the 7-day withdrawal).
   const [agreed, setAgreed] = useState(false);
   const needsAgreement = !!b.termsUrl;
+  const blockedByCap = !preview && !!b.paidUsersFull && b.plans.length === 0;
+  const spotsLeft = b.spotsLeft ?? null;
 
   if (b.packages.length === 0 || (!b.onSale && !preview)) {
     return (
@@ -164,7 +166,7 @@ function Packages({ b, preview = false }: { b: BillingInfo; preview?: boolean })
   const hourPoints = pointsPerMeetingHour(b.rates);
 
   const buy = async (p: CreditPackage) => {
-    if (preview) return;
+    if (preview || blockedByCap) return;
     setBusy(p.id);
     try {
       const { checkout } = await api.createOrder(p.id, locale, agreed);
@@ -182,9 +184,19 @@ function Packages({ b, preview = false }: { b: BillingInfo; preview?: boolean })
         <h2>{t("billing.buy")}</h2>
         {b.testMode && <span className="pill warn">{t("billing.testMode")}</span>}
         {preview && !b.onSale && <span className="pill">{t("billing.previewNotOnSale")}</span>}
+        {spotsLeft != null && spotsLeft > 0 && <span className="pill">{t("billing.spotsLeft", { n: spotsLeft })}</span>}
       </div>
+      {blockedByCap && (
+        <div className="billing-banner warn" role="status">
+          <AlertCircle />
+          <div>
+            <strong>{t("billing.paidUsersFullTitle")}</strong>
+            <p>{t("billing.paidUsersFullBody")}</p>
+          </div>
+        </div>
+      )}
       <Pitch b={b} lowest={hourPoints > 0 ? hourPoints * cheapest : null} />
-      {needsAgreement && (
+      {needsAgreement && !blockedByCap && (
         <label className={`check billing-agree ${agreed ? "" : "is-open"}`}>
           <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
           <span>
@@ -200,7 +212,7 @@ function Packages({ b, preview = false }: { b: BillingInfo; preview?: boolean })
       <div className="billing-packages">
         {b.packages.map((p) => (
           <PackageCard key={p.id} p={p} packages={b.packages} rates={b.rates}>
-            <button type="button" className="btn btn-primary btn-block" onClick={() => buy(p)} disabled={preview || busy != null || (needsAgreement && !agreed)}
+            <button type="button" className="btn btn-primary btn-block" onClick={() => buy(p)} disabled={preview || blockedByCap || busy != null || (needsAgreement && !agreed)}
               title={preview ? t("billing.previewBuyOff") : undefined}
             >
               {busy === p.id ? <span className="spinner" /> : <CreditCard />} {t("billing.buyThis")}

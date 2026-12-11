@@ -50,7 +50,8 @@ export function AdminBilling() {
   const rate = (x: number) => Number.isFinite(x) && x >= 0 && x <= 1000;
   const ratesOk = rate(form.rates.perMinute) && rate(form.rates.perKInput) && rate(form.rates.perKOutput);
   const termsOk = !form.termsUrl || /^https?:\/\/\S+$/.test(form.termsUrl);
-  const canSave = dirty && packagesOk && ratesOk && termsOk && form.methods.length > 0 && (!form.enabled || form.packages.length > 0);
+  const maxPaidOk = form.maxPaidUsers === null || (Number.isInteger(form.maxPaidUsers) && form.maxPaidUsers >= 1 && form.maxPaidUsers <= 100_000);
+  const canSave = dirty && packagesOk && ratesOk && termsOk && maxPaidOk && form.methods.length > 0 && (!form.enabled || form.packages.length > 0);
   const live = data.ecpay.mode === "production";
   const hourPoints = ratesOk ? pointsPerMeetingHour(form.rates) : 0;
 
@@ -150,6 +151,26 @@ export function AdminBilling() {
           <span className="switch-track" />
           <span className="switch-label">{t("sales.enabled")}</span>
         </label>
+
+        <div className="field">
+          <label htmlFor="sales-max-paid">{t("sales.maxPaidUsers")}</label>
+          <input
+            id="sales-max-paid"
+            className="input mono"
+            type="number"
+            min={1}
+            max={100000}
+            step={1}
+            placeholder={t("sales.maxPaidUsersPlaceholder")}
+            value={form.maxPaidUsers == null ? "" : form.maxPaidUsers}
+            aria-invalid={!maxPaidOk}
+            onChange={(e) => {
+              const raw = e.target.value.trim();
+              setForm({ ...form, maxPaidUsers: raw === "" ? null : Math.round(Number(raw)) });
+            }}
+          />
+          <span className="field-hint">{t("sales.maxPaidUsersHint", { active: data.stats.activePaidUsers })}</span>
+        </div>
 
         <RatesEditor rates={form.rates} onChange={(rates) => setForm({ ...form, rates })} />
 
@@ -305,7 +326,7 @@ export function AdminBilling() {
             </>
           )}
           <dt>{t("sales.prepaidAccounts")}</dt>
-          <dd>{t("sales.prepaidValue", { n: data.stats.prepaidAccounts, points: pointsText(data.stats.outstanding, locale) })}</dd>
+          <dd>{t("sales.prepaidValue", { n: data.stats.prepaidAccounts, active: data.stats.activePaidUsers, points: pointsText(data.stats.outstanding, locale) })}</dd>
         </dl>
         <Orders />
       </section>

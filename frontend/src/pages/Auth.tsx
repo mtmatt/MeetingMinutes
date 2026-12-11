@@ -107,7 +107,7 @@ function HelpContact({ contact }: { contact: string | null }) {
 
 export function LoginPage() {
   const { t, locale } = useI18n();
-  const { setUser, helpContact, registration, passwordReset } = useAuth();
+  const { setUser, helpContact, registration, registrationFull, passwordReset } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [username, setUsername] = useState("");
@@ -161,9 +161,13 @@ export function LoginPage() {
         <div>
           <h2>{t("auth.welcomeBack")}</h2>
           {registration ? (
-            <p className="auth-lede">
-              {t("auth.noAccountYet")} <Link to="/register">{t("auth.createOne")}</Link>
-            </p>
+            registrationFull ? (
+              <p className="auth-lede">{t("auth.registerFullInline")}</p>
+            ) : (
+              <p className="auth-lede">
+                {t("auth.noAccountYet")} <Link to="/register">{t("auth.createOne")}</Link>
+              </p>
+            )
           ) : (
             <p className="auth-lede">
               {t("auth.troubleSigningIn")}{" "}
@@ -470,7 +474,7 @@ export function InvitePage() {
 /** Creating an account with an email address (when the administrator opened sign-up). */
 export function RegisterPage() {
   const { t, locale } = useI18n();
-  const { registration, loading, termsUrl } = useAuth();
+  const { registration, registrationFull, loading, termsUrl } = useAuth();
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
@@ -507,6 +511,21 @@ export function RegisterPage() {
   };
 
   if (!loading && !registration) return <Navigate to="/login" replace />;
+  if (!loading && registrationFull) {
+    return (
+      <AuthLayout>
+        <div className="auth-form">
+          <div>
+            <h2>{t("auth.registerFullTitle")}</h2>
+            <p className="muted">{t("auth.registerFullBody")}</p>
+          </div>
+          <Link to="/login" className="btn btn-ink btn-lg btn-block">
+            {t("auth.goToSignIn")} <ArrowRight />
+          </Link>
+        </div>
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout>

@@ -25,9 +25,11 @@ export function PricingPage() {
   const contact = p?.contact ?? helpContact;
   const seller = p?.seller ?? null;
 
+  const spotsLeft = p?.spotsLeft ?? null;
+  const fullForVisitor = !!p?.paidUsersFull && !user;
   const action = user
     ? { to: "/billing", label: t("pricing.buyNow") }
-    : registration
+    : registration && !p?.paidUsersFull
       ? { to: "/register", label: t("pricing.buyAfterSignUp") }
       : { to: "/login", label: t("pricing.buyAfterSignIn") };
   const cheapest = p && p.packages.length > 0 ? Math.min(...p.packages.map((x) => x.price / x.points)) : null;
@@ -69,10 +71,12 @@ export function PricingPage() {
                 <>
                   <Pitch b={p} lowest={hourPoints > 0 && cheapest != null ? hourPoints * cheapest : null} />
                   {!p.onSale && <p className="pill pricing-soon">{t("pricing.comingSoon")}</p>}
+                  {p.onSale && p.paidUsersFull && <p className="pill warn pricing-soon">{t("pricing.paidUsersFull")}</p>}
+                  {p.onSale && !p.paidUsersFull && spotsLeft != null && <p className="pill pricing-soon">{t("pricing.spotsLeft", { n: spotsLeft })}</p>}
                   <div className="billing-packages">
                     {p.packages.map((pkg) => (
                       <PackageCard key={pkg.id} p={pkg} packages={p.packages} rates={p.rates}>
-                        {p.onSale && (
+                        {p.onSale && !fullForVisitor && (
                           <Link to={action.to} className="btn btn-primary btn-block">
                             {action.label}
                           </Link>

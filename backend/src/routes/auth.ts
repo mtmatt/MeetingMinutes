@@ -19,6 +19,7 @@ import {
 } from "../auth/accounts";
 import { alreadyRegisteredMail, mailConfigured, mailLocale, MailError, resetMail, sendMail, verifyMail } from "../services/mail";
 import { billingSettings } from "../services/billingSettings";
+import { paidUsersCapacity } from "../services/credits";
 import { publicAnnouncements } from "../services/announcements";
 import { termsLink, termsText, termsUpdatedAt } from "../services/terms";
 import {
@@ -123,6 +124,7 @@ authRoutes.get("/state", (c) => {
     externalWorkers: resolved ? hasExternalWorkers() : null,
     // Whether the sign-in page offers "Create an account" and "Forgot password".
     registration: registrationOpen(),
+    registrationFull: registrationOpen() && paidUsersCapacity().full,
     passwordReset: mailConfigured() && mailLinksAvailable(),
     // The terms of sale, on this site or elsewhere, for the sign-up page to link.
     termsUrl: termsLink(),
@@ -147,8 +149,11 @@ authRoutes.get("/terms", (c) => {
  */
 authRoutes.get("/pricing", (c) => {
   const s = billingSettings();
+  const cap = paidUsersCapacity();
   return c.json({
     onSale: s.enabled && s.packages.length > 0,
+    paidUsersFull: cap.full,
+    spotsLeft: cap.spotsLeft,
     currency: "TWD",
     packages: s.packages.map((p) => ({ id: p.id, points: p.points, price: p.price, validDays: p.validDays, name: p.name })),
     rates: s.rates,
@@ -191,6 +196,7 @@ const localeField = z.enum(["en", "zh-TW"]).nullable().default(null);
 
 authRoutes.post("/register", async (c) => {
   if (!registrationOpen()) httpError(403, "Creating an account is not open on this site; ask its administrator for an invitation.", "registration_closed");
+  if (paidUsersCapacity().full) httpError(409, "Paid user capacity has been reached. New sign-ups are temporarily paused.", "paid_users_full");
   const ip = c.get("clientIp");
   const retry = registerLimiter.check(ip);
   if (retry) {
