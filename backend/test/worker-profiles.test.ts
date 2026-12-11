@@ -163,4 +163,21 @@ describe("settings per worker machine", () => {
     expect((await admin.req("PUT", "/api/admin/worker-profiles/local", { json: { engine: "gpu", diarization: null, fallbackSec: null } })).status).toBe(422);
     expect((await admin.req("PUT", "/api/admin/worker-profiles/local", { json: { engine: null, diarization: null, fallbackSec: 1 } })).status).toBe(422);
   });
+
+  test("a compaction-only local worker (empty asr capabilities) never delays remote fallback workers or claims transcriptions", async () => {
+    const admin = await adminClient();
+    await admin.del("/api/admin/transcriber");
+    db.query("UPDATE workers SET last_seen_at = 0").run();
+    const mac = await enroll("Mac fallback");
+    await admin.req("PUT", `/api/admin/worker-profiles/${mac.id}`, { json: { engine: "local", diarization: "local", fallbackSec: 120 } });
+    // Local server worker reports empty transcription capabilities (MM_MEDIA_JOBS_ONLY=1).
+    await call(SHARED, "/worker/heartbeat", { workerId: "srv-compact-only", info: { capabilities: { asr: [], diarization: [], keys: {} } } });
+    await call(mac.token, "/worker/heartbeat", { workerId: mac.id, info: { capabilities: GPU_CAPS } });
+    const id = await upload(admin);
+    // Compaction-only local worker cannot claim transcriptions.
+    expect(await claimAs(SHARED, "srv-compact-only", id, { asr: [], diarization: [], keys: {} })).toBeNull();
+    // Remote fallback Mac does NOT wait 120s for the compaction-only local worker: claims immediately.
+    expect((await claimAs(mac.token, mac.id, id, GPU_CAPS))?.meetingId).toBe(id);
+    await admin.del(`/api/admin/worker-keys/${mac.id}`);
+  });
 });

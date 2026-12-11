@@ -95,6 +95,12 @@ function profileOfWorkerId(workerId: string, keyIds: string[]): string {
   return key ?? LOCAL_PROFILE;
 }
 
+/** True unless the worker explicitly reported empty transcription capabilities (compaction-only worker). */
+function canTranscribeWorker(infoJson: string | null | undefined): boolean {
+  const caps = parseJson<{ capabilities?: { asr?: unknown[] } }>(infoJson, {}).capabilities;
+  return !caps || !Array.isArray(caps.asr) || caps.asr.length > 0;
+}
+
 /**
  * Seconds a fallback machine lets a job wait before taking it: its setting,
  * but 0 when no other machine that is not a fallback is online, so a lone
@@ -105,8 +111,9 @@ export function fallbackDelaySec(profileId: string): number {
   if (!fallback) return 0;
   const keys = db.query<{ id: string }, []>("SELECT id FROM worker_keys WHERE revoked_at IS NULL").all().map((r) => r.id);
   const online = db
-    .query<{ id: string }, { since: number }>("SELECT id FROM workers WHERE last_seen_at > $since")
-    .all({ since: now() - 60_000 });
+    .query<{ id: string; info: string }, { since: number }>("SELECT id, info FROM workers WHERE last_seen_at > $since")
+    .all({ since: now() - 60_000 })
+    .filter((w) => canTranscribeWorker(w.info));
   // Machines ahead of this one: not a fallback, or a fallback that waits less. So fallbacks
   // take turns by their wait (a Mac after 1 minute, the server after 10).
   const ahead = (p: string) => p !== profileId && (workerProfile(p).fallbackSec ?? 0) < fallback;
@@ -123,6 +130,17 @@ function activeProfileIds(): string[] {
     .query<{ id: string }, []>("SELECT id FROM worker_keys WHERE revoked_at IS NULL AND enrolled_at IS NOT NULL")
     .all()
     .map((r) => r.id);
+  // If local workers are running in compaction-only mode (asr: []) and remote workers exist,
+  // exclude "local" from transcription privacy summaries.
+  if (keys.length > 0) {
+    const localOnline = db
+      .query<{ id: string; info: string }, { since: number }>("SELECT id, info FROM workers WHERE last_seen_at > $since")
+      .all({ since: now() - 60_000 })
+      .filter((w) => profileOfWorkerId(w.id, keys) === LOCAL_PROFILE);
+    if (localOnline.length > 0 && localOnline.every((w) => !canTranscribeWorker(w.info))) {
+      return keys;
+    }
+  }
   return [LOCAL_PROFILE, ...keys];
 }
 

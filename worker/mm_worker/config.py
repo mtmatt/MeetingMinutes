@@ -73,6 +73,10 @@ class WorkerConfig:
     # Compacting originals to audio only (CPU work, outside GPU sessions). Off on
     # a worker that should leave it to another (MM_MEDIA_JOBS=0).
     media_jobs: bool = True
+    # Transcribing and voiceprinting. Set MM_TRANSCRIBE_JOBS=0 (or MM_MEDIA_JOBS_ONLY=1)
+    # on a CPU-only server worker that should only compact media on disk while other
+    # workers (GPU machines / Modal) handle all transcriptions.
+    transcribe_jobs: bool = True
     # Where downloaded models live (the CPU voice fingerprint model): DATA_DIR/models, or MM_MODEL_DIR.
     model_dir: Optional[Path] = None
     # Enrolled on another machine: media comes over HTTPS, nothing is read from the server's disk.
@@ -190,7 +194,10 @@ def load_config() -> WorkerConfig:
         min_free_vram_api_gb=max(0.0, _float("MIN_FREE_VRAM_API_GB", 3.0)),
         asr_api_concurrency=max(1, min(32, _int("ASR_API_CONCURRENCY", 4) or 4)),
         asr_api_timeout=max(10.0, _float("ASR_API_TIMEOUT_SEC", 120.0)),
-        media_jobs=os.environ.get("MM_MEDIA_JOBS", "1").strip().lower() not in ("0", "false", "no", "off"),
+        media_jobs=os.environ.get("MM_MEDIA_JOBS", "1").strip().lower() not in ("0", "false", "no", "off")
+        or os.environ.get("MM_MEDIA_JOBS_ONLY", "0").strip().lower() in ("1", "true", "yes", "on"),
+        transcribe_jobs=os.environ.get("MM_TRANSCRIBE_JOBS", "1").strip().lower() not in ("0", "false", "no", "off")
+        and os.environ.get("MM_MEDIA_JOBS_ONLY", "0").strip().lower() not in ("1", "true", "yes", "on"),
         model_dir=Path(os.environ["MM_MODEL_DIR"]).expanduser() if os.environ.get("MM_MODEL_DIR", "").strip() else data_dir / "models",
         remote=remote,
         exit_when_idle_sec=_idle_exit(),

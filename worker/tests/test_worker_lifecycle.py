@@ -533,3 +533,22 @@ def test_mac_worker_never_waits_for_free_memory():
     # Apple silicon: unified memory shared with the system; jobs are claimed without a check.
     sup = Supervisor(replace(multi_gpu_cfg(["0"]), asr_backend="transformers", device="mps"))
     assert sup.query is None and sup.pick(sup.workers) is sup.workers[0]
+
+
+def test_media_jobs_only_never_claims_transcriptions():
+    from mm_worker.worker import capabilities
+
+    cfg = replace(multi_gpu_cfg(["0"]), transcribe_jobs=False, media_jobs=True)
+    assert capabilities(cfg) == {"asr": [], "diarization": [], "keys": {}}
+    sup = Supervisor(cfg, query=lambda: None)
+    assert sup.workers[0].client.capabilities == {"asr": [], "diarization": [], "keys": {}}
+    claims = []
+    sup.workers[0].client.claim = lambda kinds=None: claims.append(kinds) or None
+    sup.workers[0].client.heartbeat = lambda *a, **kw: {}
+    t = threading.Thread(target=sup.run, daemon=True)
+    t.start()
+    time.sleep(0.3)
+    sup.stop.set()
+    t.join(timeout=2)
+    # Transcribe/voiceprint loop must never call worker.client.claim().
+    assert claims == []

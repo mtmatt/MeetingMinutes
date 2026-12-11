@@ -127,7 +127,10 @@ def build_models(cfg: WorkerConfig):
 def capabilities(cfg: WorkerConfig) -> dict:
     """What this worker can run, from what is installed: the APIs always; the local
     models only with their packages (a worker installed without GPU packages has
-    neither torch, Qwen3-ASR nor pyannote)."""
+    neither torch, Qwen3-ASR nor pyannote). A compaction-only worker reports empty
+    transcription capabilities so the server never hands it transcriptions."""
+    if not cfg.transcribe_jobs:
+        return {"asr": [], "diarization": [], "keys": {}}
     import importlib.util
 
     def installed(name: str) -> bool:
@@ -873,6 +876,11 @@ class Supervisor:
             except Exception as e:
                 log.warning("backend not reachable yet: %s", e)
                 break
+        if not self.cfg.transcribe_jobs:
+            log.info("worker %s running media compaction only (MM_TRANSCRIBE_JOBS=0); transcriptions left to other workers", self.cfg.worker_id)
+            while not self.stop.is_set():
+                self.stop.wait(5.0)
+            return
         log.info(
             "worker %s idle on GPU %s (models load on demand, GPU untouched); polling %s",
             self.cfg.worker_id,
