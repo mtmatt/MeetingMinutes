@@ -669,8 +669,15 @@
   height: 22px;
 }
 .file-card-main {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 200px;
+  min-width: min(200px, calc(100% - 64px));
+}
+.file-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
 }
 .file-card-name {
   font-weight: 600;
@@ -2256,6 +2263,21 @@
 }
 
 @media (max-width: 700px) {
+  .file-card {
+    gap: 12px;
+  }
+  .file-card-actions {
+    flex-basis: 100%;
+  }
+  .file-card-actions .icon-btn {
+    margin-left: auto;
+  }
+  .file-card-preview {
+    flex-wrap: wrap;
+  }
+  .file-card-preview audio {
+    flex-basis: 100%;
+  }
   .source-row {
     grid-template-columns: 1fr;
     grid-template-areas:

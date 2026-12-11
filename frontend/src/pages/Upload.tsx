@@ -560,34 +560,36 @@ export function UploadPage() {
                 </div>
                 <CreditsLine durationSec={mediaDuration} />
               </div>
-              {recording ? (
-                <>
-                  <button type="button" className="btn btn-sm" onClick={saveRecording} title={t("upload.downloadRecordingHint")}>
-                    <Download /> {t("upload.downloadRecording")}
+              <div className="file-card-actions">
+                {recording ? (
+                  <>
+                    <button type="button" className="btn btn-sm" onClick={saveRecording} title={t("upload.downloadRecordingHint")}>
+                      <Download /> {t("upload.downloadRecording")}
+                    </button>
+                    <button type="button" className="btn btn-sm" onClick={() => setFile(null)}>
+                      {t("upload.recordAgain")}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn btn-sm" onClick={() => inputRef.current?.click()}>
+                    {t("upload.replace")}
                   </button>
-                  <button type="button" className="btn btn-sm" onClick={() => setFile(null)}>
-                    {t("upload.recordAgain")}
-                  </button>
-                </>
-              ) : (
-                <button type="button" className="btn btn-sm" onClick={() => inputRef.current?.click()}>
-                  {t("upload.replace")}
+                )}
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => {
+                    setFile(null);
+                    setRecording(null);
+                    setFailure(null);
+                    target.current = null;
+                  }}
+                  aria-label={t("upload.removeFile")}
+                  title={t("upload.removeFile")}
+                >
+                  <X />
                 </button>
-              )}
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => {
-                  setFile(null);
-                  setRecording(null);
-                  setFailure(null);
-                  target.current = null;
-                }}
-                aria-label={t("upload.removeFile")}
-                title={t("upload.removeFile")}
-              >
-                <X />
-              </button>
+              </div>
               <input ref={inputRef} type="file" accept={ACCEPT} className="visually-hidden" onChange={(e) => e.target.files?.[0] && accept(e.target.files[0])} />
               {failure && failure.kind !== "retry" && (
                 <FailureDetail failure={failure} isRecording={!!recording} helpContact={helpContact} />
