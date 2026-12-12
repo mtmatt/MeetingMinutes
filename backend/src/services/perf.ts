@@ -123,9 +123,9 @@ export function prunePerf(t = now()) {
 /** The route a request matched, as registered ("/api/meetings/:id"); null for what is not counted. */
 function routeOf(c: Parameters<MiddlewareHandler<AppEnv>>[0]): string | null {
   const path = c.req.path;
-  // The API people's browsers call. Not /internal/: workers poll it every few
-  // seconds, which says nothing about how the site feels and drowns the rest.
-  if (!path.startsWith("/api/")) return null;
+  // The API people's browsers call, plus the /mcp agent endpoint. Not /internal/:
+  // workers poll it every few seconds, which says nothing about how the site feels.
+  if (!path.startsWith("/api/") && path !== "/mcp") return null;
   // A stream that stays open as long as the page does: its "time" says nothing.
   if (path === "/api/events" || path.startsWith("/api/events/")) return null;
   // The route whose handler answered (Hono leaves its index on the request once it has run).

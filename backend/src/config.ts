@@ -321,6 +321,8 @@ export const config = {
   maxUploadBytes: int("MAX_UPLOAD_MB", 4096) * 1024 * 1024,
   uploadChunkBytes: int("UPLOAD_CHUNK_MB", 32) * 1024 * 1024,
   workerToken: loadOrCreateSecret(join(dataDir, "worker.token"), process.env.WORKER_TOKEN),
+  /** Server-side encryption key for per-user integration tokens (Todoist). Generated once if unset. */
+  secretKey: loadOrCreateSecret(join(dataDir, "secret.key"), process.env.SECRET_KEY),
   jobStaleSeconds: int("JOB_STALE_SEC", 180),
   jobMaxAttempts: int("JOB_MAX_ATTEMPTS", 3),
   /**
@@ -428,6 +430,18 @@ export const config = {
   },
   mail: mailSettings(),
   ecpay: ecpaySettings(),
+  /** Streamable HTTP MCP endpoint (/mcp) defaults; Admin -> System overrides these at runtime. */
+  mcp: {
+    enabled: bool("MCP_ENABLED", true),
+    requestsPerMinute: Math.max(1, int("MCP_RPM_PER_USER", 30)),
+    requestsPerHour: Math.max(1, int("MCP_RPH_PER_USER", 300)),
+    requestsPerDay: Math.max(1, int("MCP_RPD_PER_USER", 1500)),
+    maxBytesPerDayMb: num("MCP_MAX_BYTES_PER_DAY_MB", 20, 1, 1000),
+    maxConcurrentPerUser: Math.max(1, int("MCP_MAX_CONCURRENT_PER_USER", 2)),
+    globalRequestsPerMinute: Math.max(1, int("MCP_GLOBAL_RPM", 120)),
+    globalMaxConcurrent: Math.max(1, int("MCP_GLOBAL_MAX_CONCURRENT", 10)),
+    ipRequestsPerMinute: Math.max(1, int("MCP_IP_RPM", 60)),
+  },
   isTest: process.env.NODE_ENV === "test",
 } as const;
 

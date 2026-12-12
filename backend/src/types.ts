@@ -29,6 +29,12 @@ export interface UserRow {
   billing: "exempt" | "prepaid";
   /** Prepaid points left, in thousandths of a point. */
   credits: number;
+  /** The name(s) this person goes by in meetings (comma-separated aliases), for matching action items. */
+  meeting_name: string | null;
+  /** Encrypted Todoist API token (AES-256-GCM); null when disconnected. */
+  todoist_token_enc: string | null;
+  /** Default Todoist project ID for imported action items; null = Inbox. */
+  todoist_project_id: string | null;
 }
 
 export interface SessionRow {
@@ -64,6 +70,8 @@ export interface TranscribeOptions {
    * request from before the setting); a meeting without it names its speakers.
    */
   exportSpeakers?: boolean;
+  /** Optional per-meeting override for the owner's speaker name when filtering action items. */
+  mySpeakerName?: string | null;
 }
 
 export type OutputLanguage = "zh-TW" | "en" | "auto";
@@ -273,6 +281,22 @@ export interface JobRow {
   max_sec: number | null;
 }
 
+export type McpTokenScope = "read" | "read_write";
+
+export interface McpTokenRow {
+  id: string;
+  user_id: string;
+  name: string;
+  token_prefix: string;
+  token_hash: string;
+  scope: McpTokenScope;
+  created_at: number;
+  expires_at: number | null;
+  last_used_at: number | null;
+  last_ip: string | null;
+  revoked_at: number | null;
+}
+
 export type AppEnv = {
   Variables: {
     user: UserRow;
@@ -284,5 +308,9 @@ export type AppEnv = {
     attemptedUser: string | undefined;
     /** On the worker API: a worker on this machine (shared token) or a remote one (its key). */
     worker: { local: boolean; keyId: string | null };
+    /** On /mcp: token scope for the active request. */
+    mcpScope: McpTokenScope | undefined;
+    /** On /mcp: true when a 429 was triggered before token authentication (brute-force/IP flood). */
+    mcpAuthBlocked: boolean | undefined;
   };
 };

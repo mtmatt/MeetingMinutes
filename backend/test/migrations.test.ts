@@ -103,3 +103,45 @@ describe("migration to voice profiles", () => {
     ).toThrow();
   });
 });
+
+describe("migration of meeting names, Todoist, and MCP", () => {
+  test("existing users upgrade cleanly and cascading deletes + constraints hold", () => {
+    const db = new Database(":memory:", { strict: true });
+    db.exec("PRAGMA foreign_keys = ON;");
+    const before = migrations.findIndex((m) => m.includes("CREATE TABLE todoist_imports"));
+    for (let i = 0; i < before; i++) db.exec(migrations[i]!);
+    db.exec(`PRAGMA user_version = ${before}`);
+    const t = Date.now();
+    db.query("INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at) VALUES ('u1', 'old', 'Old', 'x', 'member', $t, $t)").run({ t });
+    db.query(
+      `INSERT INTO meetings (id, owner_id, title, status, media_name, media_mime, media_size, media_ext, created_at, updated_at)
+       VALUES ('m1', 'u1', 'M', 'ready', 'a.wav', 'audio/wav', 1, 'wav', $t, $t)`,
+    ).run({ t });
+    db.query("INSERT INTO summaries (id, meeting_id, prompt, output_language, status, content, created_at) VALUES ('s1', 'm1', 'p', 'zh-TW', 'done', 'ok', $t)").run({ t });
+
+    migrate(db);
+
+    expect(db.query<any, []>("SELECT meeting_name, todoist_token_enc, todoist_project_id FROM users WHERE id = 'u1'").get()).toEqual({
+      meeting_name: null,
+      todoist_token_enc: null,
+      todoist_project_id: null,
+    });
+    db.query(
+      "INSERT INTO todoist_imports (user_id, meeting_id, summary_id, item_hash, todoist_task_id, todoist_url, task_content, imported_at) VALUES ('u1', 'm1', 's1', 'h1', 't1', 'https://todoist.com/t1', 'Do work', $t)",
+    ).run({ t });
+    expect(() =>
+      db
+        .query(
+          "INSERT INTO todoist_imports (user_id, meeting_id, summary_id, item_hash, todoist_task_id, todoist_url, task_content, imported_at) VALUES ('u1', 'm1', 's1', 'h1', 't2', NULL, 'Dup', $t)",
+        )
+        .run({ t }),
+    ).toThrow();
+    db.query("INSERT INTO mcp_tokens (id, user_id, name, token_prefix, token_hash, scope, created_at) VALUES ('tok1', 'u1', 'Agent', 'mmm_1234', 'hash1', 'read', $t)").run({ t });
+    db.query("INSERT INTO mcp_usage_daily (user_id, day, requests, cost_units, bytes_out, rate_limited, last_at) VALUES ('u1', '2026-12-12', 3, 6, 1200, 0, $t)").run({ t });
+
+    db.query("DELETE FROM users WHERE id = 'u1'").run();
+    expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM todoist_imports").get()!.n).toBe(0);
+    expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM mcp_tokens").get()!.n).toBe(0);
+    expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM mcp_usage_daily").get()!.n).toBe(0);
+  });
+});

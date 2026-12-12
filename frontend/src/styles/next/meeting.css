@@ -1122,3 +1122,10 @@
 [data-ui="next"] .meeting > .callout + .callout {
   margin-top: 12px;
 }
+[data-ui="next"] .todoist-item {
+  border-radius: var(--radius-m);
+  border-color: var(--rule);
+}
+[data-ui="next"] .todoist-chip {
+  font-size: var(--step--2);
+}

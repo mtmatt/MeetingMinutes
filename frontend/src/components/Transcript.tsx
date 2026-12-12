@@ -5,8 +5,10 @@ import { Link } from "react-router";
 import { api } from "../api/client";
 import type { MeetingDetail, Segment, Speaker, VoiceOutcome } from "../api/types";
 import { useI18n } from "../i18n";
+import { useAuth } from "../lib/auth";
 import { charDiff } from "../lib/diff";
 import { clock, duration, speakerVar, wordCount } from "../lib/format";
+import { effectiveMeetingNames, primaryMeetingName, speakerMatchesNames } from "../lib/meetingNames";
 import { usePlayer } from "../lib/player";
 import { Menu } from "./Menu";
 import { Modal } from "./Modal";
@@ -443,14 +445,42 @@ function SpeakerLegend({ meeting, turns, onScroll }: { meeting: MeetingDetail; t
   // Without the recording (deleted after its retention period) there is nothing to listen to.
   const mediaGone = meeting.media.deletedAt != null;
   const { t } = useI18n();
+  const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const voice = useSpeakerVoice(meeting);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [claiming, setClaiming] = useState<string | null>(null);
   // Whose turns are open to listen to, and a count that asks to play one.
   const [listening, setListening] = useState<{ key: string; play: number } | null>(null);
   const plays = useRef(0);
+
+  const myNames = useMemo(
+    () => effectiveMeetingNames(user?.meetingName, meeting.options.mySpeakerName),
+    [user?.meetingName, meeting.options.mySpeakerName],
+  );
+  const primaryMyName = useMemo(() => primaryMeetingName(user?.meetingName), [user?.meetingName]);
+  const anyMatchesMe = useMemo(
+    () => meeting.speakers.some((s) => speakerMatchesNames(s.name, myNames)),
+    [meeting.speakers, myNames],
+  );
+
+  const claimAsMe = async (sp: Speaker) => {
+    if (!primaryMyName || claiming) return;
+    setClaiming(sp.key);
+    try {
+      const { summaries, voice: outcome } = await api.renameSpeaker(meeting.id, sp.key, primaryMyName);
+      await Promise.all([qc.invalidateQueries({ queryKey: ["meeting", meeting.id] }), qc.invalidateQueries({ queryKey: ["voices"] })]);
+      toast.show(t("meeting.thisIsMeDone", { name: primaryMyName }));
+      if (summaries.skipped > 0) toast.show(t("meeting.namesNotReplaced", { n: summaries.skipped }));
+      voice.announce(sp, outcome);
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setClaiming(null);
+    }
+  };
 
   const talk = useMemo(() => {
     const totals = new Map<string, number>();
@@ -542,6 +572,19 @@ function SpeakerLegend({ meeting, turns, onScroll }: { meeting: MeetingDetail; t
                 <button className="legend-name" title={`${sp.name} · ${t("meeting.renameHint")}`} onClick={() => startEditing(sp)}>
                   <span className="legend-name-text">{sp.name}</span>
                   <Pencil />
+                </button>
+              )}
+              {editing !== sp.key && speakerMatchesNames(sp.name, myNames) && (
+                <span className="pill ok legend-me">{t("common.you")}</span>
+              )}
+              {editing !== sp.key && !anyMatchesMe && primaryMyName && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost legend-me-btn"
+                  disabled={claiming === sp.key}
+                  onClick={() => void claimAsMe(sp)}
+                >
+                  {t("meeting.thisIsMe")}
                 </button>
               )}
               {editing !== sp.key && (

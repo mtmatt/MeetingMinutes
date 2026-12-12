@@ -136,6 +136,12 @@ export function publicUser(u: UserRow) {
     /** "prepaid": transcription and summaries are paid for with points (credits, in thousandths); "exempt": free. */
     billing: u.billing,
     credits: u.credits,
+    /** Name(s) this person goes by in meetings (comma-separated aliases), for action item matching. */
+    meetingName: u.meeting_name ?? null,
+    /** Whether a Todoist personal API token is stored on this account. */
+    todoistConnected: !!u.todoist_token_enc,
+    /** Default Todoist project ID for imported action items; null = Inbox. */
+    todoistProjectId: u.todoist_project_id ?? null,
     createdAt: u.created_at,
     lastLoginAt: u.last_login_at,
   };

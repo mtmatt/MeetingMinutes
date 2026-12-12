@@ -33,6 +33,8 @@ import {
   touchMeeting,
 } from "../services/meetings";
 import { currentSpeakerNames, parseNameMap, reconcileSpeakerNames, renameSpeaker } from "../services/speakerNames";
+import { effectiveMeetingNames, extractActionItems } from "../services/actionItems";
+import { TodoistError, importActionItemsToTodoist, listImportedItems, saveTodoistProject } from "../services/todoist";
 import { enqueueVoiceprint, recognitionEnabled, speakerNamed, speakerVoiceAction } from "../services/voices";
 import { cancelSummary, chargeCanceledRunningSummary, enqueueSummary, renderTranscript, summaryInputTokens, summaryPublic } from "../services/summarizer";
 import { getTemplateFor } from "../services/templates";
@@ -47,6 +49,7 @@ meetingRoutes.use(requireUser);
 
 const retranscribeLimiter = new RateLimiter(20, 60 * 60_000);
 const cancelActiveLimiter = new RateLimiter(15, 15 * 60_000);
+const todoistImportLimiter = new RateLimiter(20, 15 * 60_000);
 
 function checkActionLimit(limiter: RateLimiter, key: string, message: string) {
   const retry = limiter.check(key);
@@ -394,6 +397,8 @@ meetingRoutes.patch("/:id", async (c) => {
       occurredAt: z.number().int().positive().nullable().optional(),
       // Whether files exported from this meeting say who spoke (the Export menu's switch).
       exportSpeakers: z.boolean().optional(),
+      // Per-meeting override for the owner's speaker name when filtering action items.
+      mySpeakerName: z.string().trim().max(80).nullable().optional(),
     }),
   );
   if (input.exportSpeakers !== undefined) {
@@ -403,6 +408,14 @@ meetingRoutes.patch("/:id", async (c) => {
       v: input.exportSpeakers ? "true" : "false",
     });
     rememberExportSpeakers(c.get("user").id, input.exportSpeakers);
+  }
+  if (input.mySpeakerName !== undefined) {
+    const clean = input.mySpeakerName?.trim() || "";
+    if (clean) {
+      db.query("UPDATE meetings SET options = json_set(options, '$.mySpeakerName', $v) WHERE id = $id").run({ id: m.id, v: clean });
+    } else {
+      db.query("UPDATE meetings SET options = json_remove(options, '$.mySpeakerName') WHERE id = $id").run({ id: m.id });
+    }
   }
   db.query(
     `UPDATE meetings SET title = COALESCE($title, title),
@@ -448,7 +461,12 @@ meetingRoutes.post("/:id/retranscribe", async (c) => {
   const hold = requireTranscriptionCredits(c.get("user"), m.duration_sec ?? m.declared_sec, m.id);
   if (input.options) {
     // Whether exports name the speakers is not a matter of transcribing: unless said, it stays.
-    const options: TranscribeOptions = { ...input.options, exportSpeakers: input.options.exportSpeakers ?? meetingOptions(m).exportSpeakers };
+    const prevOpts = meetingOptions(m);
+    const options: TranscribeOptions = {
+      ...input.options,
+      exportSpeakers: input.options.exportSpeakers ?? prevOpts.exportSpeakers,
+      ...(prevOpts.mySpeakerName ? { mySpeakerName: prevOpts.mySpeakerName } : {}),
+    };
     db.query("UPDATE meetings SET options = $o WHERE id = $id").run({ id: m.id, o: JSON.stringify(options) });
   }
   // Re-separating speakers relabels them: SPEAKER_00 may then be someone else,
@@ -846,5 +864,92 @@ meetingRoutes.delete("/:id/summaries/:sid", (c) => {
   db.query("DELETE FROM summaries WHERE id = $id AND meeting_id = $m").run({ id: s.id, m: m.id });
   touchMeeting(m);
   return c.json({ ok: true });
+});
+
+// --------------------------------------------------- action items & Todoist
+
+meetingRoutes.get("/:id/summaries/:sid/action-items", (c) => {
+  const user = c.get("user");
+  const m = owned(c, c.req.param("id"));
+  const s = db
+    .query<SummaryRow, { id: string; m: string }>("SELECT * FROM summaries WHERE id = $id AND meeting_id = $m")
+    .get({ id: c.req.param("sid"), m: m.id });
+  if (!s) httpError(404, "Summary not found.", "not_found");
+  if (s.status !== "done" || s.content == null) httpError(409, "Summary is not ready yet.", "not_ready");
+
+  const nameQuery = c.req.query("name");
+  if (nameQuery !== undefined && nameQuery.length > 200) httpError(422, "Name filter is too long.", "invalid_input");
+  const opts = meetingOptions(m);
+  const effectiveNames =
+    nameQuery !== undefined
+      ? nameQuery.trim()
+        ? effectiveMeetingNames(user.meeting_name, nameQuery)
+        : []
+      : effectiveMeetingNames(user.meeting_name, opts.mySpeakerName);
+
+  const items = extractActionItems(s.content, effectiveNames);
+  const imported = listImportedItems(user.id, s.id);
+  return c.json({
+    items: items.map((it) => ({
+      ...it,
+      imported: imported.get(it.hash) ?? null,
+    })),
+    effectiveNames,
+    meetingName: user.meeting_name ?? null,
+    mySpeakerName: opts.mySpeakerName ?? null,
+    todoistConnected: !!user.todoist_token_enc,
+    defaultProjectId: user.todoist_project_id ?? null,
+  });
+});
+
+meetingRoutes.post("/:id/summaries/:sid/todoist", async (c) => {
+  const user = c.get("user");
+  const m = owned(c, c.req.param("id"));
+  const s = db
+    .query<SummaryRow, { id: string; m: string }>("SELECT * FROM summaries WHERE id = $id AND meeting_id = $m")
+    .get({ id: c.req.param("sid"), m: m.id });
+  if (!s) httpError(404, "Summary not found.", "not_found");
+  if (s.status !== "done" || s.content == null) httpError(409, "Summary is not ready yet.", "not_ready");
+
+  checkActionLimit(todoistImportLimiter, user.id, "Too many Todoist exports in a short time. Try again later.");
+
+  const input = await body(
+    c,
+    z.object({
+      items: z
+        .array(
+          z.object({
+            hash: z.string().max(64).optional(),
+            task: z.string().trim().min(1).max(500),
+            owner: z.string().trim().max(80).nullable().optional(),
+            due: z.string().trim().max(120).nullable().optional(),
+            notes: z.string().trim().max(500).nullable().optional(),
+            timestampSec: z.number().min(0).max(7 * 24 * 3600).nullable().optional(),
+          }),
+        )
+        .min(1)
+        .max(50),
+      projectId: z.string().trim().max(64).nullable().optional(),
+      labels: z.array(z.string().trim().min(1).max(64)).max(10).optional(),
+      saveAsDefaultProject: z.boolean().optional(),
+    }),
+    TEXT_JSON_LIMIT_BYTES,
+  );
+
+  if (input.saveAsDefaultProject && input.projectId !== undefined) {
+    saveTodoistProject(user.id, input.projectId);
+  }
+
+  try {
+    const result = await importActionItemsToTodoist(user, m, s.id, input.items, {
+      projectId: input.projectId,
+      labels: input.labels,
+      origin: new URL(c.req.url).origin,
+    });
+    return c.json(result);
+  } catch (e) {
+    if (e instanceof TodoistError) httpError(e.status, e.message, e.code);
+    throw e;
+  }
 });
 

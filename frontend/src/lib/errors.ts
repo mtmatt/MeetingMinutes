@@ -41,6 +41,11 @@ const API_ERRORS: Record<string, TKey> = {
   billing_closed: "apiError.billingClosed",
   paid_users_full: "apiError.paidUsersFull",
   payment_unreachable: "apiError.paymentUnreachable",
+  todoist_unauthorized: "apiError.todoistUnauthorized",
+  todoist_rate_limited: "apiError.todoistRateLimited",
+  todoist_unreachable: "apiError.todoistUnreachable",
+  todoist_not_connected: "apiError.todoistNotConnected",
+  too_many_tokens: "apiError.tooManyTokens",
 };
 
 /** A localised message for an API error, falling back to the server's text. */

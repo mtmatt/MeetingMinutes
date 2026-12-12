@@ -24,6 +24,10 @@ function classify(c: Context<AppEnv>, path: string): EventKind | null {
   const status = c.res.status;
   const code = c.get("errorCode");
   if (status === 421) return "wrong_host";
+  if (path === "/mcp" || path.startsWith("/mcp/")) {
+    if (status === 401) return "mcp_auth";
+    if (status === 429) return c.get("mcpAuthBlocked") ? "rate_limited" : "mcp_rate_limited";
+  }
   if (status === 429) return "rate_limited";
   if (path.startsWith("/api/billing/ecpay/") && status === 400) return "payment_signature";
   if (code === "bad_credentials" && PASSWORD_PATHS.has(path)) return "login_failed";

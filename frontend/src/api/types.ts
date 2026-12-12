@@ -24,6 +24,12 @@ export interface User {
   billing: "exempt" | "prepaid";
   /** Prepaid points left, in thousandths of a point. */
   credits: number;
+  /** Name(s) this person goes by in meetings (comma-separated aliases), for matching action items. */
+  meetingName?: string | null;
+  /** Whether a Todoist personal API token is stored on this account. */
+  todoistConnected?: boolean;
+  /** Default Todoist project ID for imported action items; null = Inbox. */
+  todoistProjectId?: string | null;
   createdAt: number;
   lastLoginAt: number | null;
 }
@@ -57,6 +63,8 @@ export interface TranscribeOptions {
    * from the Export menu. Absent (older servers and presets) means they do.
    */
   exportSpeakers?: boolean;
+  /** Optional per-meeting override for the owner's speaker name when filtering action items. */
+  mySpeakerName?: string | null;
 }
 
 /** Correcting transcripts with a hosted model: whether the site offers it, and where the transcript then goes. */
@@ -860,6 +868,8 @@ export type SecurityEventKind =
   | "csrf"
   | "probe"
   | "worker_auth"
+  | "mcp_auth"
+  | "mcp_rate_limited"
   | "payment_signature"
   | "wrong_host"
   | "blocked"
@@ -939,5 +949,113 @@ export interface PerfReport {
   pipeline: {
     transcription: { done: number; failed: number; waitSec: PerfSpread; processSec: PerfSpread; realtimeFactor: PerfSpread };
     summary: { done: number; failed: number; waitSec: PerfSpread; writeSec: PerfSpread };
+  };
+}
+
+// ------------------------------------------------------------------ Todoist
+
+export interface TodoistProject {
+  id: string;
+  name: string;
+  inboxProject: boolean;
+}
+
+export interface ImportedTodoistInfo {
+  taskId: string;
+  url: string | null;
+  importedAt: number;
+}
+
+export interface ActionItem {
+  hash: string;
+  owner: string | null;
+  task: string;
+  due: string | null;
+  notes: string | null;
+  timestampSec: number | null;
+  completed: boolean;
+  isEveryone: boolean;
+  matchesUser: boolean;
+  imported: ImportedTodoistInfo | null;
+}
+
+export interface ActionItemsResponse {
+  items: ActionItem[];
+  effectiveNames: string[];
+  meetingName: string | null;
+  mySpeakerName: string | null;
+  todoistConnected: boolean;
+  defaultProjectId: string | null;
+}
+
+export interface TodoistImportResult {
+  created: { hash: string; taskId: string; url: string | null; content: string }[];
+  failed: { hash: string; content: string; error: string }[];
+  error?: string;
+}
+
+// ---------------------------------------------------------------------- MCP
+
+export type McpTokenScope = "read" | "read_write";
+
+export interface McpTokenInfo {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  scope: McpTokenScope;
+  createdAt: number;
+  expiresAt: number | null;
+  expired: boolean;
+  lastUsedAt: number | null;
+  lastIp: string | null;
+}
+
+export interface McpLimits {
+  enabled: boolean;
+  requestsPerMinute: number;
+  requestsPerHour: number;
+  requestsPerDay: number;
+  maxBytesPerDayMb: number;
+  maxConcurrentPerUser: number;
+  globalRequestsPerMinute: number;
+  globalMaxConcurrent: number;
+  ipRequestsPerMinute: number;
+}
+
+export interface McpUsageToday {
+  day: string;
+  requests: number;
+  costUnits: number;
+  bytesOut: number;
+  rateLimited: number;
+}
+
+export interface McpTokensState {
+  enabled: boolean;
+  endpoint: string;
+  tokens: McpTokenInfo[];
+  limits: McpLimits;
+  usageToday: McpUsageToday;
+  maxTokens: number;
+}
+
+export interface AdminMcpState {
+  settings: McpLimits;
+  defaults: McpLimits;
+  meta: { saved: boolean; updatedAt: number | null; updatedBy: string | null };
+  stats: {
+    day: string;
+    requests: number;
+    rateLimited: number;
+    bytesOut: number;
+    activeTokens: number;
+    topUsers: {
+      userId: string;
+      username: string;
+      displayName: string;
+      requests: number;
+      bytesOut: number;
+      rateLimited: number;
+    }[];
   };
 }

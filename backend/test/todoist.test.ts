@@ -1,0 +1,333 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { db } from "../src/db";
+import { extractActionItems } from "../src/services/actionItems";
+import { resolveDuePayload, setTodoistBaseUrlForTest } from "../src/services/todoist";
+import { Client, memberClient, waitFor, worker } from "./helpers";
+
+let fakeTodoistServer: ReturnType<typeof Bun.serve>;
+const createdTodoistTasks: { token: string; body: Record<string, unknown> }[] = [];
+const VALID_TOKEN = "todoist_valid_secret_token_12345";
+
+beforeAll(() => {
+  fakeTodoistServer = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const auth = req.headers.get("authorization") ?? "";
+      const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      if (token !== VALID_TOKEN) {
+        return new Response(JSON.stringify({ error: "Invalid token" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const url = new URL(req.url);
+      if (req.method === "GET" && url.pathname === "/api/v1/projects") {
+        const cursor = url.searchParams.get("cursor");
+        if (!cursor) {
+          return Response.json({
+            results: [
+              { id: "p_inbox", name: "Inbox", inbox_project: true },
+              { id: "p_work", name: "Work Meetings", inbox_project: false },
+            ],
+            next_cursor: "page2",
+          });
+        }
+        return Response.json({
+          results: [{ id: "p_personal", name: "Personal", inbox_project: false }],
+          next_cursor: null,
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/api/v1/tasks") {
+        const body = (await req.json()) as Record<string, unknown>;
+        if (body.due_string === "unparseable-chinese-date") {
+          return new Response(JSON.stringify({ error: "Invalid due_string" }), {
+            status: 400,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        const id = `task_${createdTodoistTasks.length + 1}`;
+        createdTodoistTasks.push({ token, body });
+        return Response.json({
+          id,
+          content: body.content,
+          url: `https://app.todoist.com/app/task/${id}`,
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    },
+  });
+  setTodoistBaseUrlForTest(`http://127.0.0.1:${fakeTodoistServer.port}/api/v1`);
+});
+
+afterAll(() => {
+  setTodoistBaseUrlForTest(null);
+  fakeTodoistServer.stop(true);
+});
+
+async function createReadyMeetingWithSummary(c: Client, summaryMarkdown: string) {
+  const bytes = new Uint8Array(64);
+  const res = await c.post("/api/meetings", {
+    title: "Q4 Planning",
+    file: { name: "plan.wav", size: bytes.length, type: "audio/wav" },
+  });
+  expect(res.status).toBe(201);
+  const { meeting } = (await res.json()) as any;
+  await c.req("PUT", `/api/meetings/${meeting.id}/upload?offset=0`, {
+    body: bytes,
+    headers: { "content-type": "application/octet-stream" },
+  });
+  expect((await c.post(`/api/meetings/${meeting.id}/upload/complete`)).status).toBe(200);
+
+  const job = await waitFor(async () => {
+    const r = await worker.call("/jobs/claim", { workerId: "todoist-test", info: {} });
+    if (r.status === 204) return null;
+    const { job } = (await r.json()) as any;
+    if (job.meetingId === meeting.id) return job;
+    await worker.call(`/jobs/${job.jobId}/fail`, { workerId: "todoist-test", error: "not this test", retryable: false });
+    return null;
+  });
+
+  await worker.call(`/jobs/${job.jobId}/complete`, {
+    workerId: "todoist-test",
+    result: {
+      durationSec: 120,
+      language: "Chinese",
+      hasVideo: false,
+      hasPlayback: false,
+      hasPeaks: false,
+      speakers: ["SPEAKER_00", "SPEAKER_01"],
+      segments: [
+        { start: 0, end: 10, speaker: "SPEAKER_00", text: "這週要完成 API 設計。" },
+        { start: 10, end: 20, speaker: "SPEAKER_01", text: "我來準備簡報。" },
+      ],
+    },
+  });
+
+  const sumId = `sum_${Math.random().toString(36).slice(2, 10)}`;
+  const t = Date.now();
+  db.query(
+    `INSERT INTO summaries (id, meeting_id, created_by, template_id, template_name, prompt, output_language, status, content, created_at, finished_at)
+     SELECT $id, id, owner_id, 'builtin-minutes', 'Meeting minutes', 'p', 'zh-TW', 'done', $content, $t, $t
+     FROM meetings WHERE id = $m`,
+  ).run({ id: sumId, m: meeting.id, content: summaryMarkdown, t });
+
+  return { meetingId: meeting.id as string, summaryId: sumId };
+}
+
+describe("action item extraction", () => {
+  test("extracts English and Traditional Chinese Markdown tables with multi-owner and NFKC matching", () => {
+    const md = `# Weekly Sync
+
+## Summary
+Discussed release.
+
+\`\`\`markdown
+| Owner | Task | Due | Notes |
+| Matt | Ignored inside code fence | Today | - |
+\`\`\`
+
+## Action items
+| 負責人 | 待辦事項 | 期限 | 備註 |
+| --- | --- | --- | --- |
+| **Ｍａｔｔ**、Alice | 整理測試報告 [00:05:30] | 2026-12-20 | 需含效能數據 |
+| Bob | Prepare demo slides [00:08:10] | - | - |
+| 未指定 | 確認伺服器空間 | TBD | - |
+| All | 填寫季度回饋 | Friday | - |
+| - | None recorded. | - | - |
+`;
+    const items = extractActionItems(md, ["Matt", "馬特"]);
+    expect(items).toHaveLength(4);
+    expect(items[0]).toMatchObject({
+      owner: "Ｍａｔｔ、Alice",
+      task: "整理測試報告",
+      due: "2026-12-20",
+      notes: "需含效能數據",
+      timestampSec: 330,
+      matchesUser: true,
+      isEveryone: false,
+    });
+    expect(items[1]).toMatchObject({
+      owner: "Bob",
+      task: "Prepare demo slides",
+      due: null,
+      notes: null,
+      timestampSec: 490,
+      matchesUser: false,
+    });
+    expect(items[2]).toMatchObject({
+      owner: null,
+      task: "確認伺服器空間",
+      due: null,
+      matchesUser: false,
+    });
+    expect(items[3]).toMatchObject({
+      owner: "All",
+      task: "填寫季度回饋",
+      due: "Friday",
+      isEveryone: true,
+      matchesUser: false,
+    });
+  });
+
+  test("extracts owner-grouped checklists (builtin-actions) and skips Dependencies", () => {
+    const md = `## Matt
+- [ ] Send API spec (due: 12/20) [00:02:15]
+- [x] Setup staging DB（期限：下週五）
+
+## Alice
+- [ ] Review PR #42 (due: -) [00:04:00]
+
+## Unassigned
+- [ ] Book conference room (due: tomorrow)
+
+## Dependencies
+- [ ] Alice's review depends on Matt's API spec.
+`;
+    const items = extractActionItems(md, ["matt"]);
+    expect(items).toHaveLength(4);
+    expect(items[0]).toMatchObject({
+      owner: "Matt",
+      task: "Send API spec",
+      due: "12/20",
+      timestampSec: 135,
+      completed: false,
+      matchesUser: true,
+    });
+    expect(items[1]).toMatchObject({
+      owner: "Matt",
+      task: "Setup staging DB",
+      due: "下週五",
+      completed: true,
+      matchesUser: true,
+    });
+    expect(items[2]).toMatchObject({ owner: "Alice", matchesUser: false });
+    expect(items[3]).toMatchObject({ owner: null, task: "Book conference room", due: "tomorrow" });
+  });
+
+  test("extracts flat bullets under Follow-ups and Action Items with leading or trailing owners", () => {
+    const md = `## Discussion
+### Topic A
+- Alice mentioned the budget.
+
+## Follow-ups
+- **Matt**: Finalize onboarding checklist [00:11:20]
+- [Alice] Schedule kickoff call (due: next Tuesday)
+- Check vendor contract (負責人：馬特)
+- None.
+`;
+    const items = extractActionItems(md, ["Matt", "馬特"]);
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({ owner: "Matt", task: "Finalize onboarding checklist", timestampSec: 680, matchesUser: true });
+    expect(items[1]).toMatchObject({ owner: "Alice", task: "Schedule kickoff call", due: "next Tuesday", matchesUser: false });
+    expect(items[2]).toMatchObject({ owner: "馬特", task: "Check vendor contract", matchesUser: true });
+  });
+});
+
+describe("Todoist due date resolution", () => {
+  test("parses ISO dates, month/day with rollover, and falls back to due_string", () => {
+    const ref = Date.UTC(2026, 11, 12, 6, 0, 0); // 2026-12-12 14:00 TW
+    expect(resolveDuePayload("2026-12-25", ref)).toEqual({ due_date: "2026-12-25" });
+    expect(resolveDuePayload("12/25", ref)).toEqual({ due_date: "2026-12-25" });
+    // January 5th when reference is Dec 12 rolls over to 2027-01-05
+    expect(resolveDuePayload("1月5日", ref)).toEqual({ due_date: "2027-01-05" });
+    expect(resolveDuePayload("next Monday", ref)).toEqual({ due_string: "next Monday", due_lang: "en" });
+    expect(resolveDuePayload("下週三", ref)).toEqual({ due_string: "下週三", due_lang: "tw" });
+  });
+});
+
+describe("Todoist API & user meeting name workflow", () => {
+  test("connects Todoist encrypted, matches user action items, imports with fallback & deduplication, and isolates users", async () => {
+    const alice = await memberClient("alice-todoist");
+    const bob = await memberClient("bob-todoist");
+
+    // Rejects invalid Todoist token
+    const badRes = await alice.req("PUT", "/api/todoist/token", { json: { token: "invalid_token_value" } });
+    expect(badRes.status).toBe(401);
+
+    // Connects valid token and paginates projects
+    const okRes = await alice.req("PUT", "/api/todoist/token", { json: { token: VALID_TOKEN } });
+    expect(okRes.status).toBe(200);
+    const okBody = (await okRes.json()) as any;
+    expect(okBody.connected).toBe(true);
+    expect(okBody.projects.map((p: any) => p.id)).toEqual(["p_inbox", "p_work", "p_personal"]);
+
+    // Token is encrypted in SQLite and never returned by /api/me or /api/auth/state
+    const dbRow = db
+      .query<{ todoist_token_enc: string | null }, { u: string }>("SELECT todoist_token_enc FROM users WHERE username = $u")
+      .get({ u: "alice-todoist" })!;
+    expect(dbRow.todoist_token_enc).toStartWith("v1:");
+    expect(dbRow.todoist_token_enc).not.toContain(VALID_TOKEN);
+
+    const meRes = (await (await alice.get("/api/me")).json()) as any;
+    expect(meRes.user.todoistConnected).toBe(true);
+    expect(JSON.stringify(meRes)).not.toContain(VALID_TOKEN);
+
+    // Set default Todoist project & account meeting name
+    expect((await alice.patch("/api/todoist/settings", { projectId: "p_work" })).status).toBe(200);
+    const updMe = await alice.patch("/api/me", { meetingName: "Alice, 愛麗絲" });
+    expect(updMe.status).toBe(200);
+    expect(((await updMe.json()) as any).user.meetingName).toBe("Alice, 愛麗絲");
+
+    const md = `## Action items
+| Owner | Task | Due | Notes |
+| --- | --- | --- | --- |
+| 愛麗絲 | 完成系統設計 [00:00:15] | unparseable-chinese-date | 核心規格 |
+| Bob | Prepare QA plan | 2026-12-30 | - |
+`;
+    const { meetingId, summaryId } = await createReadyMeetingWithSummary(alice, md);
+
+    // Cross-user isolation
+    expect((await bob.get(`/api/meetings/${meetingId}/summaries/${summaryId}/action-items`)).status).toBe(404);
+    expect(
+      (await bob.post(`/api/meetings/${meetingId}/summaries/${summaryId}/todoist`, { items: [{ task: "Hack" }] })).status,
+    ).toBe(404);
+
+    // Fetch extracted action items matched to Alice
+    const itemsRes = await alice.get(`/api/meetings/${meetingId}/summaries/${summaryId}/action-items`);
+    expect(itemsRes.status).toBe(200);
+    const itemsBody = (await itemsRes.json()) as any;
+    expect(itemsBody.effectiveNames).toEqual(["Alice", "愛麗絲"]);
+    expect(itemsBody.defaultProjectId).toBe("p_work");
+    expect(itemsBody.items).toHaveLength(2);
+    expect(itemsBody.items[0].matchesUser).toBe(true);
+    expect(itemsBody.items[1].matchesUser).toBe(false);
+
+    // Per-meeting override switches matching to Bob
+    expect((await alice.patch(`/api/meetings/${meetingId}`, { mySpeakerName: "Bob" })).status).toBe(200);
+    const overrideItems = (await (await alice.get(`/api/meetings/${meetingId}/summaries/${summaryId}/action-items`)).json()) as any;
+    expect(overrideItems.items[0].matchesUser).toBe(false);
+    expect(overrideItems.items[1].matchesUser).toBe(true);
+
+    // Clear override
+    expect((await alice.patch(`/api/meetings/${meetingId}`, { mySpeakerName: null })).status).toBe(200);
+
+    // Import Alice's item (exercises 400 due_string fallback -> retries without due_string and puts Due in description)
+    const mine = itemsBody.items.filter((i: any) => i.matchesUser);
+    const beforeCount = createdTodoistTasks.length;
+    const impRes = await alice.post(`/api/meetings/${meetingId}/summaries/${summaryId}/todoist`, {
+      items: mine,
+      labels: ["meeting"],
+    });
+    expect(impRes.status).toBe(200);
+    const impBody = (await impRes.json()) as any;
+    expect(impBody.created).toHaveLength(1);
+    expect(impBody.failed).toHaveLength(0);
+    expect(createdTodoistTasks.length).toBe(beforeCount + 1);
+    const sentTask = createdTodoistTasks[createdTodoistTasks.length - 1]!.body;
+    expect(sentTask.project_id).toBe("p_work");
+    expect(sentTask.labels).toEqual(["meeting"]);
+    expect(sentTask.due_string).toBeUndefined();
+    expect(String(sentTask.description)).toContain("Due: unparseable-chinese-date");
+    expect(String(sentTask.description)).toContain(`/m/${meetingId}?t=15`);
+
+    // Subsequent action-items query marks it imported
+    const afterItems = (await (await alice.get(`/api/meetings/${meetingId}/summaries/${summaryId}/action-items`)).json()) as any;
+    expect(afterItems.items[0].imported).toMatchObject({ taskId: impBody.created[0].taskId });
+
+    // Disconnect clears stored token & project
+    expect((await alice.del("/api/todoist/token")).status).toBe(200);
+    const afterDisc = (await (await alice.get("/api/todoist/status")).json()) as any;
+    expect(afterDisc).toEqual({ connected: false, projectId: null });
+  });
+});

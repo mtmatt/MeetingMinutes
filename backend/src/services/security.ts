@@ -35,6 +35,10 @@ export const EVENT_KINDS = {
   probe: { severity: "warn", points: 2 },
   /** A worker API call with a wrong token. */
   worker_auth: { severity: "warn", points: 2 },
+  /** An MCP call (/mcp) with an invalid or expired token. */
+  mcp_auth: { severity: "warn", points: 2 },
+  /** An authenticated MCP agent hit a rate/concurrency/quota limit (logged, never blocks the user's IP). */
+  mcp_rate_limited: { severity: "info", points: 0 },
   /**
    * A payment notification whose signature does not check out: someone trying to fake a payment,
    * or the shop's keys out of step with ECPay's. An alert, but not counted towards blocking: a forged

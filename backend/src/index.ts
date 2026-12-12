@@ -6,6 +6,7 @@ import { ensureSetupToken } from "./auth/setup";
 import { purgeExpiredSessions } from "./auth/service";
 import { purgeUnverifiedAccounts } from "./auth/accounts";
 import { purgeSecurityEvents } from "./services/security";
+import { pruneMcpUsage } from "./services/mcpRateLimit";
 import { enqueueCompactions } from "./services/mediaCompaction";
 import { sweepMediaRetention } from "./services/mediaRetention";
 import { sweepTransfers } from "./services/mediaTransfer";
@@ -115,6 +116,7 @@ setInterval(() => {
   wakeSweep().catch((e) => console.error("[workers] wake-up check failed:", e));
 }, 15_000);
 every(60 * 60 * 1000, "auth", purgeExpiredSessions);
+every(60 * 60 * 1000, "mcp", pruneMcpUsage);
 // Security events older than 90 days, and blocks that ended.
 setInterval(() => {
   try {

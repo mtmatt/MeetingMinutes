@@ -2951,3 +2951,89 @@
   width: 14px;
   height: 14px;
 }
+
+/* ----------------------------------------------- Settings & Admin MCP / Todoist */
+
+.mcp-endpoint-row code {
+  display: inline-block;
+  padding: 6px 10px;
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  font-size: var(--step--1);
+  word-break: break-all;
+}
+.mcp-copy-block {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.mcp-copy-block pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-x: auto;
+}
+.mcp-created-body {
+  display: grid;
+  gap: 16px;
+}
+.mcp-scope-choices {
+  display: grid;
+  gap: 8px;
+}
+.mcp-scope-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  cursor: pointer;
+}
+.mcp-scope-option input {
+  margin-top: 4px;
+  accent-color: var(--accent);
+}
+.mcp-scope-option p {
+  margin: 2px 0 0;
+  font-size: var(--step--2);
+}
+
+.admin-mcp {
+  display: grid;
+  gap: 18px;
+}
+.admin-mcp-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.admin-mcp-stat {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+.admin-mcp-stat span {
+  font-size: var(--step--2);
+}
+.admin-mcp-stat strong {
+  font-size: var(--step-2);
+}
+.admin-mcp-form {
+  display: grid;
+  gap: 16px;
+}
+.admin-mcp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+.admin-mcp-top {
+  display: grid;
+  gap: 8px;
+}

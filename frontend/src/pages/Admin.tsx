@@ -15,6 +15,7 @@ import { bytes, initials, pointsText, relative, until } from "../lib/format";
 import { useSummaryEngine } from "../lib/summaryEngine";
 import { VENDOR_NAMES } from "../components/SummaryComposer";
 import { StoragePolicy } from "./AdminStorage";
+import { McpSettingsCard } from "./AdminMcp";
 import { WorkerKeys } from "./AdminWorkerKeys";
 import { SummaryModel } from "./AdminSummaryModel";
 import { RefineSettingsCard } from "./AdminRefine";
@@ -525,6 +526,7 @@ function System() {
       </div>
       <WorkerKeys />
       <StoragePolicy compactions={data.jobs.compactions} />
+      <McpSettingsCard />
     </div>
   );
 }

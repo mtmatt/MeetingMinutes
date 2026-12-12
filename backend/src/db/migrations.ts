@@ -649,4 +649,54 @@ export const migrations: string[] = [
   // exportSpeakers; absent means yes). The account keeps the person's last choice, which the next
   // recording they add starts with, on whatever device.
   `ALTER TABLE users ADD COLUMN export_speakers INTEGER NOT NULL DEFAULT 1;`,
+  // 29: a person's meeting name / aliases for identifying their own action items, and per-user
+  // Todoist integration (encrypted API token, default project, and imported task deduplication).
+  `
+  ALTER TABLE users ADD COLUMN meeting_name TEXT;
+  ALTER TABLE users ADD COLUMN todoist_token_enc TEXT;
+  ALTER TABLE users ADD COLUMN todoist_project_id TEXT;
+
+  CREATE TABLE todoist_imports (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    meeting_id      TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    summary_id      TEXT NOT NULL REFERENCES summaries(id) ON DELETE CASCADE,
+    item_hash       TEXT NOT NULL,
+    todoist_task_id TEXT NOT NULL,
+    todoist_url     TEXT,
+    task_content    TEXT NOT NULL,
+    imported_at     INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX todoist_imports_unique ON todoist_imports(user_id, summary_id, item_hash);
+  CREATE INDEX todoist_imports_summary ON todoist_imports(user_id, summary_id);
+  `,
+  // 30: per-user personal access tokens for the MCP server (/mcp) and daily traffic counters.
+  `
+  CREATE TABLE mcp_tokens (
+    id           TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    token_prefix TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    scope        TEXT NOT NULL DEFAULT 'read' CHECK (scope IN ('read', 'read_write')),
+    created_at   INTEGER NOT NULL,
+    expires_at   INTEGER,
+    last_used_at INTEGER,
+    last_ip      TEXT,
+    revoked_at   INTEGER
+  );
+  CREATE INDEX mcp_tokens_user ON mcp_tokens(user_id, created_at DESC);
+
+  CREATE TABLE mcp_usage_daily (
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day          TEXT NOT NULL,
+    requests     INTEGER NOT NULL DEFAULT 0,
+    cost_units   INTEGER NOT NULL DEFAULT 0,
+    bytes_out    INTEGER NOT NULL DEFAULT 0,
+    rate_limited INTEGER NOT NULL DEFAULT 0,
+    last_at      INTEGER NOT NULL,
+    PRIMARY KEY (user_id, day)
+  );
+  CREATE INDEX mcp_usage_daily_day ON mcp_usage_daily(day);
+  `,
 ];
