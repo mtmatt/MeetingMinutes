@@ -105,6 +105,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": { target: backend, changeOrigin: false },
+      "/mcp": { target: backend, changeOrigin: false },
     },
   },
   build: {

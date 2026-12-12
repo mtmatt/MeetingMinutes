@@ -272,7 +272,7 @@ function concurrency(settings: SummarySettings = summarySettings()): number {
 
 /** Server credentials that must never appear in a summary (a transcript cannot contain them; a model that repeats one was led astray). */
 function serverSecrets(): string[] {
-  const values = [config.workerToken, process.env.HF_TOKEN, process.env.HUGGING_FACE_HUB_TOKEN, config.llm.apiKey, ...providerKeyValues()];
+  const values = [config.workerToken, config.secretKey, process.env.HF_TOKEN, process.env.HUGGING_FACE_HUB_TOKEN, config.llm.apiKey, ...providerKeyValues()];
   return [...new Set(values.map((v) => (v ?? "").trim()).filter((v) => v.length >= 16))];
 }
 

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, Coins, ChevronDown, ClipboardCopy, Copy, ExternalLink, FileText, MoreHorizontal, Pencil, RefreshCw, ScrollText, Sparkles, Square, Trash2, Users, FileImage } from "lucide-react";
+import { AlertTriangle, Check, Coins, ChevronDown, ClipboardCopy, Copy, ExternalLink, FileText, ListTodo, MoreHorizontal, Pencil, RefreshCw, ScrollText, Sparkles, Square, Trash2, Users, FileImage } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -18,6 +18,7 @@ import { segmentAt } from "./Player";
 import { Menu } from "./Menu";
 import { Modal, useConfirm } from "./Modal";
 import { DataFlowNote, SummaryComposer, defaultOutputLanguage, normalizeRequest, templateName, useTemplates } from "./SummaryComposer";
+import { TodoistImportModal } from "./TodoistModal";
 import { useToast } from "./Toast";
 import { useSummaryEngine } from "../lib/summaryEngine";
 
@@ -535,6 +536,7 @@ export function SummaryPanel({ meeting, selection }: { meeting: MeetingDetail; s
   const summaries = meeting.summaries;
   const [composer, setComposer] = useState<SummaryRequest | null | false>(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const [todoistFor, setTodoistFor] = useState<Summary | null>(null);
   const [showPrompt, setShowPrompt] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -669,9 +671,14 @@ export function SummaryPanel({ meeting, selection }: { meeting: MeetingDetail; s
         {meeting.status === "ready" && (
           <div className="summary-actions">
             {current?.status === "done" && editing !== current.id && (
-              <button className="icon-btn" onClick={() => copy(current)} title={t("summary.copyMarkdown")} aria-label={t("summary.copyMarkdown")}>
-                {copied ? <Check /> : <Copy />}
-              </button>
+              <>
+                <button className="btn btn-sm" onClick={() => setTodoistFor(current)} title={t("todoist.modalTitle")}>
+                  <ListTodo /> {t("todoist.button")}
+                </button>
+                <button className="icon-btn" onClick={() => copy(current)} title={t("summary.copyMarkdown")} aria-label={t("summary.copyMarkdown")}>
+                  {copied ? <Check /> : <Copy />}
+                </button>
+              </>
             )}
             {current && (
               <Menu
@@ -740,6 +747,7 @@ export function SummaryPanel({ meeting, selection }: { meeting: MeetingDetail; s
       )}
       <div className="summary-body">{body}</div>
       {composer !== false && <Composer meeting={meeting} onClose={() => setComposer(false)} initial={composer ?? undefined} />}
+      {todoistFor && <TodoistImportModal meeting={meeting} summary={todoistFor} onClose={() => setTodoistFor(null)} />}
     </div>
   );
 }

@@ -1,12 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Laptop, LogOut, Monitor, Moon, Smartphone, Sun } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Bot, Check, Copy, KeyRound, Laptop, ListTodo, LogOut, Monitor, Moon, Plus, Smartphone, Sun, Trash2 } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api/client";
+import type { McpTokenInfo, McpTokenScope } from "../api/types";
+import { Modal, useConfirm } from "../components/Modal";
 import { PresetManager } from "../components/Presets";
 import { useToast } from "../components/Toast";
 import { useI18n } from "../i18n";
 import { useAuth } from "../lib/auth";
-import { relative } from "../lib/format";
+import { relative, until } from "../lib/format";
 import { useTheme, type ThemePref } from "../lib/theme";
 
 function deviceLabel(ua: string | null): { label: string; mobile: boolean } {
@@ -114,6 +116,10 @@ export function SettingsPage() {
   const qc = useQueryClient();
   const [theme, setTheme] = useTheme();
   const [displayName, setDisplayName] = useState(user?.displayName ?? "");
+  const [meetingName, setMeetingName] = useState(user?.meetingName ?? "");
+  useEffect(() => {
+    setMeetingName(user?.meetingName ?? "");
+  }, [user?.meetingName]);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [leftNew, setLeftNew] = useState(false);
@@ -124,13 +130,17 @@ export function SettingsPage() {
   const saveProfile = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      const { user: u } = await api.updateMe({ displayName: displayName.trim() });
+      const { user: u } = await api.updateMe({
+        displayName: displayName.trim(),
+        meetingName: meetingName.trim() || null,
+      });
       setUser(u);
       toast.show(t("common.saved"));
     } catch (err) {
       toast.error(err);
     }
   };
+  const profileDirty = displayName.trim() !== (user?.displayName ?? "") || meetingName.trim() !== (user?.meetingName ?? "");
 
   const changeLocale = async (l: "en" | "zh-TW") => {
     setLocale(l);
@@ -193,8 +203,20 @@ export function SettingsPage() {
             <label htmlFor="dn">{t("auth.displayName")}</label>
             <input id="dn" className="input" value={displayName} maxLength={80} onChange={(e) => setDisplayName(e.target.value)} />
           </div>
+          <div className="field">
+            <label htmlFor="mn">{t("settings.meetingName")}</label>
+            <input
+              id="mn"
+              className="input"
+              value={meetingName}
+              maxLength={200}
+              placeholder={t("settings.meetingNamePlaceholder")}
+              onChange={(e) => setMeetingName(e.target.value)}
+            />
+            <span className="field-hint">{t("settings.meetingNameHint")}</span>
+          </div>
           <div>
-            <button className="btn btn-ink" disabled={!displayName.trim() || displayName.trim() === user?.displayName}>
+            <button className="btn btn-ink" disabled={!displayName.trim() || !profileDirty}>
               {t("common.save")}
             </button>
           </div>
@@ -202,6 +224,10 @@ export function SettingsPage() {
       </Section>
 
       <EmailSection />
+
+      <TodoistSection />
+
+      <McpSection />
 
       <Section title={t("settings.preferences")}>
         <div className="settings-form">
@@ -378,6 +404,420 @@ function RetentionSection() {
           {site != null && choices.length > 0 ? ` ${t("retention.hintSite", { n: site })}` : ""}
         </p>
       </div>
+    </Section>
+  );
+}
+
+function TodoistSection() {
+  const { t } = useI18n();
+  const { user, setUser } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const connected = !!user?.todoistConnected;
+  const [editing, setEditing] = useState(false);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [savingProj, setSavingProj] = useState(false);
+
+  const projects = useQuery({
+    queryKey: ["todoist-projects"],
+    queryFn: api.todoistProjects,
+    enabled: connected,
+    staleTime: 60_000,
+  });
+
+  const saveToken = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api.saveTodoistToken(token.trim());
+      setToken("");
+      setEditing(false);
+      if (user) setUser({ ...user, todoistConnected: true, todoistProjectId: res.projectId });
+      await qc.invalidateQueries({ queryKey: ["todoist-projects"] });
+      toast.show(t("todoist.connectedToast"));
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeProject = async (pid: string) => {
+    const next = pid || null;
+    setSavingProj(true);
+    try {
+      await api.updateTodoistSettings(next);
+      if (user) setUser({ ...user, todoistProjectId: next });
+      toast.show(t("common.saved"));
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setSavingProj(false);
+    }
+  };
+
+  const disconnect = async () => {
+    setBusy(true);
+    try {
+      await api.disconnectTodoist();
+      if (user) setUser({ ...user, todoistConnected: false, todoistProjectId: null });
+      qc.removeQueries({ queryKey: ["todoist-projects"] });
+      toast.show(t("todoist.disconnected"));
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title={t("todoist.sectionTitle")} lede={t("todoist.sectionLede")}>
+      <div className="settings-form">
+        <div className="settings-email-current">
+          <span className={`pill ${connected ? "ok" : ""}`}>
+            <ListTodo style={{ width: 13, height: 13 }} />
+            {connected ? t("todoist.statusConnected") : t("todoist.statusDisconnected")}
+          </span>
+        </div>
+
+        {connected && !editing ? (
+          <>
+            <div className="field">
+              <label htmlFor="todoist-default-project">{t("todoist.defaultProject")}</label>
+              <select
+                id="todoist-default-project"
+                className="select"
+                value={user?.todoistProjectId ?? ""}
+                disabled={savingProj}
+                onChange={(e) => void changeProject(e.target.value)}
+              >
+                <option value="">{t("todoist.inbox")}</option>
+                {(projects.data?.projects ?? []).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="settings-actions">
+              <button type="button" className="btn" onClick={() => setEditing(true)}>
+                {t("todoist.changeToken")}
+              </button>
+              <button type="button" className="btn btn-ghost danger" disabled={busy} onClick={() => void disconnect()}>
+                {t("todoist.disconnect")}
+              </button>
+            </div>
+          </>
+        ) : (
+          <form className="settings-form" onSubmit={saveToken}>
+            <div className="field">
+              <label htmlFor="todoist-token">{t("todoist.tokenLabel")}</label>
+              <input
+                id="todoist-token"
+                type="password"
+                className="input"
+                placeholder={t("todoist.tokenPlaceholder")}
+                value={token}
+                maxLength={256}
+                onChange={(e) => setToken(e.target.value)}
+                required
+              />
+              <span className="field-hint">
+                {t("todoist.tokenHint")}{" "}
+                <a href="https://app.todoist.com/app/settings/integrations/developer" target="_blank" rel="noopener noreferrer">
+                  Todoist Developer
+                </a>
+              </span>
+            </div>
+            <div className="settings-actions">
+              {editing && (
+                <button type="button" className="btn btn-ghost" onClick={() => { setEditing(false); setToken(""); }}>
+                  {t("common.cancel")}
+                </button>
+              )}
+              <button type="submit" className="btn btn-ink" disabled={busy || token.trim().length < 10}>
+                {busy && <span className="spinner" />} {t("todoist.connect")}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+function CopyableBlock({ text }: { text: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mcp-copy-block">
+      <pre className="mono asr-env" tabIndex={0}>
+        {text}
+      </pre>
+      <button
+        type="button"
+        className="btn btn-sm"
+        onClick={async () => {
+          await navigator.clipboard.writeText(text);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        }}
+      >
+        {copied ? <Check /> : <Copy />} {copied ? t("common.copied") : t("common.copy")}
+      </button>
+    </div>
+  );
+}
+
+function McpSection() {
+  const { t, locale } = useI18n();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["mcp-tokens"], queryFn: api.mcpTokens });
+
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [scope, setScope] = useState<McpTokenScope>("read");
+  const [expiry, setExpiry] = useState<string>("90");
+  const [busy, setBusy] = useState(false);
+  const [createdToken, setCreatedToken] = useState<{ token: string; info: McpTokenInfo } | null>(null);
+
+  const data = q.data;
+  const create = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true);
+    try {
+      const expiresInDays = expiry === "never" ? null : Number(expiry);
+      const res = await api.createMcpToken({ name: name.trim(), scope, expiresInDays });
+      setCreating(false);
+      setName("");
+      setScope("read");
+      setExpiry("90");
+      setCreatedToken(res);
+      await qc.invalidateQueries({ queryKey: ["mcp-tokens"] });
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async (tok: McpTokenInfo) => {
+    const ok = await confirm({
+      title: t("mcp.revokeTitle", { name: tok.name }),
+      body: t("mcp.revokeBody"),
+      confirmLabel: t("mcp.revokeBtn"),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.revokeMcpToken(tok.id);
+      toast.show(t("mcp.revokedToast"));
+      await qc.invalidateQueries({ queryKey: ["mcp-tokens"] });
+    } catch (err) {
+      toast.error(err);
+    }
+  };
+
+  const mbUsed = data ? (data.usageToday.bytesOut / (1024 * 1024)).toFixed(2) : "0";
+  const endpoint = data?.endpoint ?? `${window.location.origin}/mcp`;
+
+  return (
+    <Section title={t("mcp.sectionTitle")} lede={t("mcp.sectionLede")}>
+      <div className="settings-form">
+        {data && !data.enabled && (
+          <div className="callout warn" role="status">
+            <Bot />
+            <div>{t("mcp.disabledSite")}</div>
+          </div>
+        )}
+
+        <div className="field">
+          <span className="field-label">{t("mcp.endpointLabel")}</span>
+          <div className="mcp-endpoint-row">
+            <code className="mono">{endpoint}</code>
+          </div>
+          {data && (
+            <>
+              <span className="field-hint">
+                {t("mcp.limitsSummary", {
+                  rpm: data.limits.requestsPerMinute,
+                  rph: data.limits.requestsPerHour,
+                  rpd: data.limits.requestsPerDay,
+                  mb: data.limits.maxBytesPerDayMb,
+                  conc: data.limits.maxConcurrentPerUser,
+                })}
+              </span>
+              <span className="field-hint mono">
+                {t("mcp.usageToday", {
+                  req: data.usageToday.requests,
+                  rpd: data.limits.requestsPerDay,
+                  mb: mbUsed,
+                  maxMb: data.limits.maxBytesPerDayMb,
+                })}
+              </span>
+            </>
+          )}
+        </div>
+
+        <div>
+          <button
+            type="button"
+            className="btn btn-ink"
+            disabled={data ? data.tokens.filter((x) => !x.expired).length >= data.maxTokens : false}
+            onClick={() => setCreating(true)}
+          >
+            <Plus /> {t("mcp.createBtn")}
+          </button>
+        </div>
+
+        {data && data.tokens.length === 0 ? (
+          <p className="faint" style={{ margin: 0 }}>
+            {t("mcp.noTokens")}
+          </p>
+        ) : (
+          <ul className="session-list">
+            {data?.tokens.map((tok) => (
+              <li key={tok.id}>
+                <span className="session-icon">
+                  <KeyRound />
+                </span>
+                <div className="session-main">
+                  <div className="session-name">
+                    {tok.name}{" "}
+                    <span className="mono faint" style={{ fontSize: "var(--step--2)" }}>
+                      {tok.tokenPrefix}…
+                    </span>{" "}
+                    <span className={`pill ${tok.scope === "read_write" ? "accent" : ""}`}>
+                      {tok.scope === "read_write" ? t("mcp.scopeReadWrite") : t("mcp.scopeRead")}
+                    </span>
+                    {tok.expired && <span className="pill danger">{t("mcp.expired")}</span>}
+                  </div>
+                  <div className="faint mono" style={{ fontSize: "var(--step--2)" }}>
+                    {tok.lastUsedAt
+                      ? t("mcp.lastUsed", { when: relative(tok.lastUsedAt, t, locale), ip: tok.lastIp ?? "–" })
+                      : t("mcp.neverUsed")}
+                    {tok.expiresAt && ` · ${t("mcp.expiresAt", { when: until(tok.expiresAt, locale) })}`}
+                  </div>
+                </div>
+                <button type="button" className="btn btn-sm btn-ghost danger" onClick={() => void revoke(tok)}>
+                  <Trash2 /> {t("mcp.revokeBtn")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {creating && (
+        <Modal
+          title={t("mcp.createTitle")}
+          onClose={() => setCreating(false)}
+          footer={
+            <>
+              <button type="button" className="btn btn-ghost" onClick={() => setCreating(false)}>
+                {t("common.cancel")}
+              </button>
+              <button type="submit" form="mcp-create-form" className="btn btn-primary" disabled={busy || !name.trim()}>
+                {busy && <span className="spinner" />} {t("common.create")}
+              </button>
+            </>
+          }
+        >
+          <form id="mcp-create-form" className="settings-form" onSubmit={create}>
+            <div className="field">
+              <label htmlFor="mcp-token-name">{t("mcp.tokenName")}</label>
+              <input
+                id="mcp-token-name"
+                className="input"
+                maxLength={80}
+                placeholder={t("mcp.tokenNamePlaceholder")}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+                autoFocus
+              />
+            </div>
+            <div className="field">
+              <span className="field-label">{t("mcp.scopeLabel")}</span>
+              <div className="mcp-scope-choices">
+                <label className="mcp-scope-option">
+                  <input type="radio" name="mcp-scope" checked={scope === "read"} onChange={() => setScope("read")} />
+                  <div>
+                    <strong>{t("mcp.scopeRead")}</strong>
+                    <p className="faint">{t("mcp.scopeReadDesc")}</p>
+                  </div>
+                </label>
+                <label className="mcp-scope-option">
+                  <input type="radio" name="mcp-scope" checked={scope === "read_write"} onChange={() => setScope("read_write")} />
+                  <div>
+                    <strong>{t("mcp.scopeReadWrite")}</strong>
+                    <p className="faint">{t("mcp.scopeReadWriteDesc")}</p>
+                  </div>
+                </label>
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="mcp-expiry">{t("mcp.expiryLabel")}</label>
+              <select id="mcp-expiry" className="select" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
+                <option value="30">{t("mcp.exp30")}</option>
+                <option value="90">{t("mcp.exp90")}</option>
+                <option value="365">{t("mcp.exp365")}</option>
+                <option value="never">{t("mcp.expNever")}</option>
+              </select>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {createdToken && (
+        <Modal
+          wide
+          title={t("mcp.createdTitle")}
+          onClose={() => setCreatedToken(null)}
+          footer={
+            <button type="button" className="btn btn-primary" onClick={() => setCreatedToken(null)}>
+              {t("common.close")}
+            </button>
+          }
+        >
+          <div className="mcp-created-body">
+            <div className="callout warn">
+              <KeyRound />
+              <div>{t("mcp.createdOnce")}</div>
+            </div>
+            <CopyableBlock text={createdToken.token} />
+            <div className="field">
+              <span className="field-label">{t("mcp.snippetClaude")}</span>
+              <CopyableBlock
+                text={`claude mcp add --transport http meetingminutes ${endpoint} --header "Authorization: Bearer ${createdToken.token}"`}
+              />
+            </div>
+            <div className="field">
+              <span className="field-label">{t("mcp.snippetJson")}</span>
+              <CopyableBlock
+                text={JSON.stringify(
+                  {
+                    mcpServers: {
+                      meetingminutes: {
+                        type: "http",
+                        url: endpoint,
+                        headers: { Authorization: `Bearer ${createdToken.token}` },
+                      },
+                    },
+                  },
+                  null,
+                  2,
+                )}
+              />
+            </div>
+          </div>
+        </Modal>
+      )}
     </Section>
   );
 }

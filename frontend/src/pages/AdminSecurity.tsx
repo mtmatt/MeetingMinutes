@@ -15,6 +15,8 @@ const KIND_LABEL: Record<SecurityEventKind, TKey> = {
   csrf: "security.kind_csrf",
   probe: "security.kind_probe",
   worker_auth: "security.kind_worker_auth",
+  mcp_auth: "security.kind_mcp_auth",
+  mcp_rate_limited: "security.kind_mcp_rate_limited",
   payment_signature: "security.kind_payment_signature",
   wrong_host: "security.kind_wrong_host",
   blocked: "security.kind_blocked",
@@ -22,7 +24,7 @@ const KIND_LABEL: Record<SecurityEventKind, TKey> = {
   admin_new_ip: "security.kind_admin_new_ip",
 };
 /** Kinds that count towards blocking, in the order the day tooltips list them. */
-const HOSTILE: SecurityEventKind[] = ["login_failed", "rate_limited", "probe", "bad_token", "csrf", "worker_auth", "payment_signature"];
+const HOSTILE: SecurityEventKind[] = ["login_failed", "rate_limited", "probe", "bad_token", "csrf", "worker_auth", "mcp_auth", "payment_signature"];
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** "auto:login_failed=8,rate_limited=11" → "Automatic: 8 wrong passwords, 11 too many attempts in 15 minutes". */

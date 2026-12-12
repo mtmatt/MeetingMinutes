@@ -23,6 +23,9 @@ import { templateRoutes } from "./routes/templates";
 import { glossaryRoutes } from "./routes/glossaries";
 import { perfTimer } from "./services/perf";
 import { voiceRoutes } from "./routes/voices";
+import { todoistRoutes } from "./routes/todoist";
+import { mcpTokenRoutes } from "./routes/mcpTokens";
+import { mcpRoutes } from "./routes/mcp";
 import type { AppEnv } from "./types";
 
 /** Google Identity Services, which asks the person for a Drive token in a pop-up. */
@@ -100,6 +103,8 @@ export function createApp() {
 
   // Worker API: bearer-token auth, no cookies, no CSRF concerns.
   app.route("/internal", internalRoutes);
+  // Streamable HTTP MCP server for AI agents: bearer-token auth, rate-limited, no cookies.
+  app.route("/mcp", mcpRoutes);
   // ECPay's notifications and people coming back from its page: form posts that
   // carry no session or client header; their signature is checked instead.
   app.route("/api/billing/ecpay", ecpayRoutes);
@@ -123,6 +128,8 @@ export function createApp() {
   api.route("/usage", usageRoutes);
   api.route("/announcements", announcementRoutes);
   api.route("/voices", voiceRoutes);
+  api.route("/todoist", todoistRoutes);
+  api.route("/me/mcp-tokens", mcpTokenRoutes);
   api.route("/admin", adminRoutes);
   api.route("/events", eventRoutes);
   api.all("*", (c) => c.json({ error: "Not found.", code: "not_found" }, 404));

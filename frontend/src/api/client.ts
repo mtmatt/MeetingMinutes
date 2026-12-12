@@ -46,7 +46,8 @@ import type {
   TranscribeOptions,
   User,
   VoiceOutcome,
-  VoicesState, UsageRange, UsageReport, WorkerWake, Announcement, AnnouncementList, AdminAnnouncement, AnnouncementInput, PublicPricing, SellerInfo } from "./types";
+  VoicesState, UsageRange, UsageReport, WorkerWake, Announcement, AnnouncementList, AdminAnnouncement, AnnouncementInput, PublicPricing, SellerInfo,
+  ActionItemsResponse, AdminMcpState, McpTokenInfo, McpTokenScope, McpTokensState, TodoistImportResult, TodoistProject } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -199,11 +200,39 @@ export const api = {
     post<{ user: User }>(`/auth/invites/${encodeURIComponent(token)}/accept`, b),
 
   // me
-  updateMe: (b: { displayName?: string; locale?: string | null; theme?: "system" | "light" | "dark" | null; newUi?: boolean; mediaRetentionDays?: 7 | 30 | null; guide?: GuideState }) => patch<{ user: User }>("/me", b),
+  updateMe: (b: { displayName?: string; locale?: string | null; theme?: "system" | "light" | "dark" | null; newUi?: boolean; mediaRetentionDays?: 7 | 30 | null; guide?: GuideState; meetingName?: string | null }) => patch<{ user: User }>("/me", b),
   changePassword: (current: string, next: string) => post<{ ok: true }>("/me/password", { current, next }),
   sessions: () => get<{ sessions: SessionInfo[] }>("/me/sessions"),
   revokeSession: (id: string) => del<{ ok: true }>(`/me/sessions/${id}`),
   revokeOtherSessions: () => post<{ ok: true }>("/me/sessions/revoke-others"),
+
+  // todoist & action items
+  todoistStatus: () => get<{ connected: boolean; projectId: string | null }>("/todoist/status"),
+  saveTodoistToken: (token: string, projectId?: string | null) =>
+    put<{ connected: boolean; projectId: string | null; projects: TodoistProject[] }>("/todoist/token", { token, ...(projectId !== undefined ? { projectId } : {}) }),
+  updateTodoistSettings: (projectId: string | null) => patch<{ ok: true; projectId: string | null }>("/todoist/settings", { projectId }),
+  disconnectTodoist: () => del<{ ok: true; connected: false }>("/todoist/token"),
+  todoistProjects: () => get<{ projects: TodoistProject[] }>("/todoist/projects"),
+  summaryActionItems: (meetingId: string, summaryId: string, name?: string) =>
+    get<ActionItemsResponse>(
+      `/meetings/${encodeURIComponent(meetingId)}/summaries/${encodeURIComponent(summaryId)}/action-items${name !== undefined ? `?name=${encodeURIComponent(name)}` : ""}`,
+    ),
+  exportSummaryTodoist: (
+    meetingId: string,
+    summaryId: string,
+    b: {
+      items: { hash?: string; task: string; owner?: string | null; due?: string | null; notes?: string | null; timestampSec?: number | null }[];
+      projectId?: string | null;
+      labels?: string[];
+      saveAsDefaultProject?: boolean;
+    },
+  ) => post<TodoistImportResult>(`/meetings/${encodeURIComponent(meetingId)}/summaries/${encodeURIComponent(summaryId)}/todoist`, b),
+
+  // mcp tokens
+  mcpTokens: () => get<McpTokensState>("/me/mcp-tokens"),
+  createMcpToken: (b: { name: string; scope: McpTokenScope; expiresInDays: number | null }) =>
+    post<{ token: string; info: McpTokenInfo }>("/me/mcp-tokens", b),
+  revokeMcpToken: (id: string) => del<{ ok: true }>(`/me/mcp-tokens/${encodeURIComponent(id)}`),
 
   // meetings
   meetings: (q = "") => get<{ meetings: MeetingSummary[] }>(`/meetings${q ? `?q=${encodeURIComponent(q)}` : ""}`),
@@ -236,7 +265,7 @@ export const api = {
   adminPerf: (window: PerfWindow) => get<PerfReport>(`/admin/perf?window=${window}`),
   adminSaveRefine: (s: RefineSettings) => put<RefineState>("/admin/refine", s),
   adminResetRefine: () => del<RefineState>("/admin/refine"),
-  updateMeeting: (id: string, b: { title?: string; occurredAt?: number | null; exportSpeakers?: boolean }) =>
+  updateMeeting: (id: string, b: { title?: string; occurredAt?: number | null; exportSpeakers?: boolean; mySpeakerName?: string | null }) =>
     patch<{ meeting: MeetingSummary }>(`/meetings/${id}`, b),
   deleteMeeting: (id: string) => del<{ ok: true }>(`/meetings/${id}`),
   retranscribe: (id: string, options?: TranscribeOptions, resetSpeakerNames = false) =>
@@ -326,6 +355,9 @@ export const api = {
     post<{ status: LocalModelStatus; pull: ModelPull | null }>("/admin/summarizer/probe", b),
   adminPullModel: (b: Pick<LocalModelSettings, "api" | "baseUrl" | "model">) => post<{ pull: ModelPull }>("/admin/summarizer/pull", b),
   adminProbeApiModel: (b: Pick<ApiModelSettings, "provider" | "model">) => post<ApiModelProbe>("/admin/summarizer/probe-api", b),
+  adminMcp: () => get<AdminMcpState>("/admin/mcp"),
+  adminSaveMcp: (s: AdminMcpState["settings"]) => request<AdminMcpState>("PUT", "/admin/mcp", s),
+  adminResetMcp: () => del<AdminMcpState>("/admin/mcp"),
 };
 
 export const mediaUrl = {

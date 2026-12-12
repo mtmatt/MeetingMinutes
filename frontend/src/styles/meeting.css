@@ -1700,3 +1700,162 @@
     margin-bottom: 12px;
   }
 }
+
+/* ------------------------------------------- speaker "you" & Todoist modal */
+
+.legend-me {
+  flex: none;
+  font-size: var(--step--2);
+  padding: 1px 7px;
+}
+.legend-me-btn {
+  flex: none;
+  font-size: var(--step--2);
+  padding: 2px 8px;
+}
+
+.todoist-modal {
+  display: grid;
+  gap: 20px;
+}
+.todoist-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.todoist-name-row .input {
+  flex: 1 1 200px;
+}
+.todoist-speaker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.todoist-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--step--2);
+  cursor: pointer;
+}
+.todoist-chip:hover {
+  border-color: var(--ink-3);
+  color: var(--ink);
+}
+.todoist-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.todoist-chip svg {
+  width: 13px;
+  height: 13px;
+}
+.todoist-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.todoist-select-actions {
+  display: flex;
+  gap: 6px;
+}
+.todoist-item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.todoist-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+}
+.todoist-item.is-mine {
+  border-color: color-mix(in oklab, var(--accent) 40%, var(--rule));
+}
+.todoist-item.is-imported {
+  opacity: 0.72;
+  background: var(--surface-2);
+}
+.todoist-item-check {
+  padding-top: 3px;
+  display: grid;
+  place-items: center;
+}
+.todoist-item-check input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.todoist-item-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.todoist-item-title-input {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--step--1);
+  font-weight: 500;
+  padding: 2px 0;
+}
+.todoist-item-title-input:focus {
+  outline: none;
+  border-bottom-color: var(--accent);
+}
+.todoist-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.todoist-item-meta .pill {
+  font-size: var(--step--2);
+  gap: 4px;
+}
+.todoist-item-meta .pill svg {
+  width: 12px;
+  height: 12px;
+}
+.todoist-item-meta .pill a {
+  display: inline-flex;
+  color: inherit;
+  margin-left: 2px;
+}
+.todoist-item-notes {
+  font-size: var(--step--2);
+  line-height: 1.4;
+}
+.todoist-target-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 600px) {
+  .todoist-target-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

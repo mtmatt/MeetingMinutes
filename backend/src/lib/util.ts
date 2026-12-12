@@ -28,7 +28,7 @@ export function safeEqual(a: string, b: string): boolean {
 
 /** An error answer: `{ error: message, code, ...extra }` with this status. */
 export function httpError(
-  status: 400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 415 | 422 | 429 | 500 | 503,
+  status: 400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 415 | 422 | 429 | 500 | 502 | 503,
   message: string,
   code?: string,
   extra?: Record<string, unknown>,

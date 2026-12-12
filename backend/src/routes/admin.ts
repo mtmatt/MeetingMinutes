@@ -81,6 +81,8 @@ import {
   unblockIp,
 } from "../services/security";
 import { isIP } from "node:net";
+import { getAdminMcpStats24h } from "../services/mcpRateLimit";
+import { defaultMcpSettings, mcpSettings, mcpSettingsMeta, mcpSettingsSchema, resetMcpSettings, saveMcpSettings } from "../services/mcpSettings";
 import { SMALL_JSON_LIMIT_BYTES, TEXT_JSON_LIMIT_BYTES, body } from "./validate";
 
 export const adminRoutes = new Hono<AppEnv>();
@@ -685,4 +687,36 @@ adminRoutes.post("/security/blocks", async (c) => {
 adminRoutes.delete("/security/blocks/:ip", (c) => {
   if (!unblockIp(decodeURIComponent(c.req.param("ip")))) httpError(404, "That address is not blocked.", "not_found");
   return c.json({ ok: true });
+});
+
+// -------------------------------------------------------------------- MCP
+
+adminRoutes.get("/mcp", (c) => {
+  return c.json({
+    settings: mcpSettings(),
+    defaults: defaultMcpSettings(),
+    meta: mcpSettingsMeta(),
+    stats: getAdminMcpStats24h(),
+  });
+});
+
+adminRoutes.put("/mcp", async (c) => {
+  const input = await body(c, mcpSettingsSchema, SMALL_JSON_LIMIT_BYTES);
+  const settings = saveMcpSettings(input, c.get("user").id);
+  return c.json({
+    settings,
+    defaults: defaultMcpSettings(),
+    meta: mcpSettingsMeta(),
+    stats: getAdminMcpStats24h(),
+  });
+});
+
+adminRoutes.delete("/mcp", (c) => {
+  const settings = resetMcpSettings();
+  return c.json({
+    settings,
+    defaults: defaultMcpSettings(),
+    meta: mcpSettingsMeta(),
+    stats: getAdminMcpStats24h(),
+  });
 });
