@@ -940,10 +940,13 @@
 .summary-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 .summary-actions .btn {
-  margin-left: 8px;
+  margin-left: 0;
 }
 .version-chip {
   display: inline-flex;
