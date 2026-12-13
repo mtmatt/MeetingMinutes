@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Clock, ExternalLink, ListTodo, Sparkles, Tag, User } from "lucide-react";
+import { Calendar, Check, Clock, ExternalLink, ListTodo, Sparkles, User } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../api/client";
-import type { ActionItem, MeetingDetail, Summary } from "../api/types";
+import type { ActionItem, MeetingDetail, Summary, TodoistDueField } from "../api/types";
 import { useI18n } from "../i18n";
 import { useAuth } from "../lib/auth";
 import { clock } from "../lib/format";
@@ -82,6 +82,9 @@ export function TodoistImportModal({
   useEffect(() => {
     if (data?.defaultProjectId !== undefined) setProjectId(data.defaultProjectId ?? "");
   }, [data?.defaultProjectId]);
+
+  const isPremium = projectsQuery.data?.isPremium ?? false;
+  const [dueField, setDueField] = useState<TodoistDueField>("deadline");
 
   const [labelsInput, setLabelsInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -188,6 +191,7 @@ export function TodoistImportModal({
         items: chosen,
         projectId: projectId || null,
         labels: labels.length > 0 ? labels : undefined,
+        dueField: isPremium ? dueField : "auto",
       });
       if (res.failed.length === 0) {
         toast.show(t("todoist.importedToast", { n: res.created.length }));
@@ -229,7 +233,7 @@ export function TodoistImportModal({
       }
     >
       <div className="todoist-modal">
-        <div className="field">
+        <div className="field todoist-section-identity">
           <label htmlFor="todoist-meeting-name">{t("todoist.nameLabel")}</label>
           <div className="todoist-name-row">
             <input
@@ -279,7 +283,6 @@ export function TodoistImportModal({
               })}
             </div>
           )}
-          <span className="field-hint">{t("todoist.nameHint")}</span>
         </div>
 
         {query.isLoading ? (
@@ -291,140 +294,167 @@ export function TodoistImportModal({
           </div>
         ) : (
           <>
-            <div className="todoist-toolbar">
-              <div className="segmented" role="group">
-                <button type="button" aria-pressed={filter === "mine"} onClick={() => setFilter("mine")}>
-                  {t("todoist.filterMine", { n: mineItems.length })}
-                </button>
-                <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
-                  {t("todoist.filterAll", { n: items.length })}
-                </button>
+            <div className="todoist-section-items">
+              <div className="todoist-toolbar">
+                <div className="segmented" role="group">
+                  <button type="button" aria-pressed={filter === "mine"} onClick={() => setFilter("mine")}>
+                    {t("todoist.filterMine", { n: mineItems.length })}
+                  </button>
+                  <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
+                    {t("todoist.filterAll", { n: items.length })}
+                  </button>
+                </div>
+                <div className="todoist-select-actions">
+                  <button type="button" className="btn btn-sm btn-ghost" disabled={pendingVisible.length === 0} onClick={selectAllVisible}>
+                    {t("todoist.selectAll")}
+                  </button>
+                  <button type="button" className="btn btn-sm btn-ghost" disabled={selectedPendingCount === 0} onClick={clearSelection}>
+                    {t("todoist.clearSelection")}
+                  </button>
+                </div>
               </div>
-              <div className="todoist-select-actions">
-                <button type="button" className="btn btn-sm btn-ghost" disabled={pendingVisible.length === 0} onClick={selectAllVisible}>
-                  {t("todoist.selectAll")}
-                </button>
-                <button type="button" className="btn btn-sm btn-ghost" disabled={selectedPendingCount === 0} onClick={clearSelection}>
-                  {t("todoist.clearSelection")}
-                </button>
-              </div>
+
+              {!hasName && filter === "all" && (
+                <p className="faint" style={{ margin: 0 }}>
+                  {t("todoist.noMatchHint")}
+                </p>
+              )}
+
+              {visibleItems.length === 0 ? (
+                <div className="callout" role="status">
+                  <div>{t("todoist.emptyMine", { name: nameInput.trim() || "–" })}</div>
+                </div>
+              ) : (
+                <ul className="todoist-item-list">
+                  {visibleItems.map((it) => {
+                    const isImported = !!it.imported;
+                    const checked = !isImported && selected.has(it.hash);
+                    const duePreview =
+                      it.due && it.resolvedDue && !it.due.includes(it.resolvedDue.date)
+                        ? `${it.resolvedDue.date}${it.resolvedDue.time ? ` ${it.resolvedDue.time}` : ""}`
+                        : null;
+                    return (
+                      <li key={it.hash} className={`todoist-item ${isImported ? "is-imported" : ""} ${it.matchesUser ? "is-mine" : ""}`}>
+                        <label className="todoist-item-check">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={isImported}
+                            onChange={() => toggleItem(it)}
+                          />
+                        </label>
+                        <div className="todoist-item-body">
+                          <input
+                            type="text"
+                            className="todoist-item-title-input"
+                            value={taskEdits[it.hash] ?? it.task}
+                            disabled={isImported}
+                            maxLength={500}
+                            onChange={(e) => setTaskEdits((prev) => ({ ...prev, [it.hash]: e.target.value }))}
+                          />
+                          <div className="todoist-item-meta">
+                            <span className={`todoist-meta-item ${it.matchesUser ? "is-mine" : ""}`}>
+                              <User />
+                              {it.owner ?? (it.isEveryone ? t("todoist.everyone") : t("todoist.unassigned"))}
+                            </span>
+                            {it.due && (
+                              <span className="todoist-meta-item">
+                                <Calendar />
+                                <span>{it.due}</span>
+                                {duePreview && <span className="faint mono">({duePreview})</span>}
+                              </span>
+                            )}
+                            {it.timestampSec != null && (
+                              <span className="todoist-meta-item mono">
+                                <Clock /> {clock(it.timestampSec)}
+                              </span>
+                            )}
+                            {isImported && (
+                              <span className="pill accent">
+                                <Check /> {t("todoist.importedBadge")}
+                                {it.imported?.url && (
+                                  <a href={it.imported.url} target="_blank" rel="noopener noreferrer" aria-label={t("todoist.openTask")}>
+                                    <ExternalLink />
+                                  </a>
+                                )}
+                              </span>
+                            )}
+                          </div>
+                          {it.notes && <div className="faint todoist-item-notes">{it.notes}</div>}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
 
-            {!hasName && filter === "all" && (
-              <p className="faint" style={{ margin: 0 }}>
-                {t("todoist.noMatchHint")}
-              </p>
-            )}
-
-            {visibleItems.length === 0 ? (
-              <div className="callout" role="status">
-                <div>{t("todoist.emptyMine", { name: nameInput.trim() || "–" })}</div>
-              </div>
-            ) : (
-              <ul className="todoist-item-list">
-                {visibleItems.map((it) => {
-                  const isImported = !!it.imported;
-                  const checked = !isImported && selected.has(it.hash);
-                  return (
-                    <li key={it.hash} className={`todoist-item ${isImported ? "is-imported" : ""} ${it.matchesUser ? "is-mine" : ""}`}>
-                      <label className="todoist-item-check">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={isImported}
-                          onChange={() => toggleItem(it)}
-                        />
-                      </label>
-                      <div className="todoist-item-body">
-                        <input
-                          type="text"
-                          className="todoist-item-title-input"
-                          value={taskEdits[it.hash] ?? it.task}
-                          disabled={isImported}
-                          maxLength={500}
-                          onChange={(e) => setTaskEdits((prev) => ({ ...prev, [it.hash]: e.target.value }))}
-                        />
-                        <div className="todoist-item-meta">
-                          <span className={`pill ${it.matchesUser ? "ok" : ""}`}>
-                            <User />
-                            {it.owner ?? (it.isEveryone ? t("todoist.everyone") : t("todoist.unassigned"))}
-                          </span>
-                          {it.due && <span className="pill">{it.due}</span>}
-                          {it.timestampSec != null && (
-                            <span className="pill mono">
-                              <Clock /> {clock(it.timestampSec)}
-                            </span>
-                          )}
-                          {isImported && (
-                            <span className="pill accent">
-                              <Check /> {t("todoist.importedBadge")}
-                              {it.imported?.url && (
-                                <a href={it.imported.url} target="_blank" rel="noopener noreferrer" aria-label={t("todoist.openTask")}>
-                                  <ExternalLink />
-                                </a>
-                              )}
-                            </span>
-                          )}
-                        </div>
-                        {it.notes && <div className="faint todoist-item-notes">{it.notes}</div>}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-
-            {!todoistConnected ? (
-              <form className="callout warn todoist-connect-inline" onSubmit={connectInline}>
-                <div>
-                  <strong>{t("todoist.connectInlineTitle")}</strong>
-                  <p>{t("todoist.connectInlineBody")}</p>
-                  <div className="todoist-name-row" style={{ marginTop: 8 }}>
+            <div className="todoist-section-target">
+              {!todoistConnected ? (
+                <form className="callout warn todoist-connect-inline" onSubmit={connectInline}>
+                  <div>
+                    <strong>{t("todoist.connectInlineTitle")}</strong>
+                    <p>{t("todoist.connectInlineBody")}</p>
+                    <div className="todoist-name-row" style={{ marginTop: 8 }}>
+                      <input
+                        type="password"
+                        className="input"
+                        placeholder={t("todoist.tokenPlaceholder")}
+                        value={tokenInput}
+                        onChange={(e) => setTokenInput(e.target.value)}
+                      />
+                      <button type="submit" className="btn btn-ink btn-sm" disabled={connecting || tokenInput.trim().length < 10}>
+                        {connecting && <span className="spinner" />} {t("todoist.connect")}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              ) : (
+                <div className="todoist-target-grid">
+                  <div className="field">
+                    <label htmlFor="todoist-project">{t("todoist.projectLabel")}</label>
+                    <select
+                      id="todoist-project"
+                      className="select"
+                      value={projectId}
+                      onChange={(e) => setProjectId(e.target.value)}
+                    >
+                      <option value="">{t("todoist.inbox")}</option>
+                      {(projectsQuery.data?.projects ?? []).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {isPremium && (
+                    <div className="field">
+                      <label htmlFor="todoist-due-field">{t("todoist.dueFieldLabel")}</label>
+                      <select
+                        id="todoist-due-field"
+                        className="select"
+                        value={dueField}
+                        onChange={(e) => setDueField(e.target.value as TodoistDueField)}
+                      >
+                        <option value="deadline">{t("todoist.dueFieldDeadline")}</option>
+                        <option value="date">{t("todoist.dueFieldDate")}</option>
+                        <option value="both">{t("todoist.dueFieldBoth")}</option>
+                      </select>
+                    </div>
+                  )}
+                  <div className="field">
+                    <label htmlFor="todoist-labels">{t("todoist.labelsLabel")}</label>
                     <input
-                      type="password"
+                      id="todoist-labels"
                       className="input"
-                      placeholder={t("todoist.tokenPlaceholder")}
-                      value={tokenInput}
-                      onChange={(e) => setTokenInput(e.target.value)}
+                      placeholder={t("todoist.labelsPlaceholder")}
+                      value={labelsInput}
+                      onChange={(e) => setLabelsInput(e.target.value)}
                     />
-                    <button type="submit" className="btn btn-ink btn-sm" disabled={connecting || tokenInput.trim().length < 10}>
-                      {connecting && <span className="spinner" />} {t("todoist.connect")}
-                    </button>
                   </div>
                 </div>
-              </form>
-            ) : (
-              <div className="todoist-target-grid">
-                <div className="field">
-                  <label htmlFor="todoist-project">{t("todoist.projectLabel")}</label>
-                  <select
-                    id="todoist-project"
-                    className="select"
-                    value={projectId}
-                    onChange={(e) => setProjectId(e.target.value)}
-                  >
-                    <option value="">{t("todoist.inbox")}</option>
-                    {(projectsQuery.data?.projects ?? []).map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="todoist-labels">
-                    <Tag style={{ width: 12, height: 12, display: "inline", verticalAlign: "-1px" }} /> {t("todoist.labelsLabel")}
-                  </label>
-                  <input
-                    id="todoist-labels"
-                    className="input"
-                    placeholder={t("todoist.labelsPlaceholder")}
-                    value={labelsInput}
-                    onChange={(e) => setLabelsInput(e.target.value)}
-                  />
-                </div>
-              </div>
-            )}
+              )}
+            </div>
           </>
         )}
       </div>

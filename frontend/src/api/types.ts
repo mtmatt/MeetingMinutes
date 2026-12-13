@@ -954,6 +954,13 @@ export interface PerfReport {
 
 // ------------------------------------------------------------------ Todoist
 
+export interface ResolvedDue {
+  date: string;
+  time: string | null;
+}
+
+export type TodoistDueField = "auto" | "date" | "deadline" | "both";
+
 export interface TodoistProject {
   id: string;
   name: string;
@@ -971,6 +978,7 @@ export interface ActionItem {
   owner: string | null;
   task: string;
   due: string | null;
+  resolvedDue?: ResolvedDue | null;
   notes: string | null;
   timestampSec: number | null;
   completed: boolean;

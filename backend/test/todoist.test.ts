@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { db } from "../src/db";
 import { extractActionItems } from "../src/services/actionItems";
-import { resolveDuePayload, setTodoistBaseUrlForTest } from "../src/services/todoist";
+import { clearTodoistProfileCacheForTest, resolveDueDate, resolveDuePayload, setTodoistBaseUrlForTest } from "../src/services/todoist";
 import { Client, memberClient, waitFor, worker } from "./helpers";
 
 let fakeTodoistServer: ReturnType<typeof Bun.serve>;
+let mockIsPremium = false;
 const createdTodoistTasks: { token: string; body: Record<string, unknown> }[] = [];
 const VALID_TOKEN = "todoist_valid_secret_token_12345";
 
@@ -22,6 +23,14 @@ beforeAll(() => {
         });
       }
       const url = new URL(req.url);
+      if (req.method === "GET" && url.pathname === "/api/v1/user") {
+        return Response.json({
+          id: "u_todoist",
+          is_premium: mockIsPremium,
+          premium_status: mockIsPremium ? "current_personal_plan" : "not_premium",
+          tz_info: { timezone: "Asia/Taipei", hours: 8, minutes: 0, gmt_string: "+08:00" },
+        });
+      }
       if (req.method === "GET" && url.pathname === "/api/v1/projects") {
         const cursor = url.searchParams.get("cursor");
         if (!cursor) {
@@ -40,7 +49,13 @@ beforeAll(() => {
       }
       if (req.method === "POST" && url.pathname === "/api/v1/tasks") {
         const body = (await req.json()) as Record<string, unknown>;
-        if (body.due_string === "unparseable-chinese-date") {
+        if (body.deadline_date && !mockIsPremium) {
+          return new Response(JSON.stringify({ error: "Deadlines require Todoist Pro." }), {
+            status: 403,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (body.due_string === "需額外確認的排程" || body.due_string === "unparseable-chinese-date") {
           return new Response(JSON.stringify({ error: "Invalid due_string" }), {
             status: 400,
             headers: { "Content-Type": "application/json" },
@@ -222,22 +237,59 @@ Discussed release.
     expect(items[1]).toMatchObject({ owner: "Alice", task: "Schedule kickoff call", due: "next Tuesday", matchesUser: false });
     expect(items[2]).toMatchObject({ owner: "馬特", task: "Check vendor contract", matchesUser: true });
   });
+  test("strips timestamps from Due column and folds dash parenthetical remarks into notes", () => {
+    const md = `## 待辦事項
+| 負責人 | 事項 | 期限 | 備註 |
+| --- | --- | --- | --- |
+| 蔡承霖、黃子辰、李尚哲 | 將各自負責部分的文字 / 內容傳給蔡明希 | 週日中午前 [00:34:15][00:44:42] | 呈現形式可為文字、樹狀圖或表格 |
+| 李尚哲 | 將預錄影片傳到群組，並依音樂長度剪輯影片 | - (蔡承霖提供音樂長度後) [00:43:38] | 影片已預錄一部分 |
+`;
+    const items = extractActionItems(md, ["李尚哲"]);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      task: "將各自負責部分的文字 / 內容傳給蔡明希",
+      due: "週日中午前",
+      timestampSec: 34 * 60 + 15,
+      notes: "呈現形式可為文字、樹狀圖或表格",
+      matchesUser: true,
+    });
+    expect(items[1]).toMatchObject({
+      task: "將預錄影片傳到群組，並依音樂長度剪輯影片",
+      due: null,
+      timestampSec: 43 * 60 + 38,
+      notes: "影片已預錄一部分 · 蔡承霖提供音樂長度後",
+      matchesUser: true,
+    });
+  });
 });
 
 describe("Todoist due date resolution", () => {
-  test("parses ISO dates, month/day with rollover, and falls back to due_string", () => {
-    const ref = Date.UTC(2026, 11, 12, 6, 0, 0); // 2026-12-12 14:00 TW
+  test("parses ISO dates, month/day, Chinese/English weekdays and times, and falls back with zh_TW", () => {
+    const ref = Date.UTC(2026, 11, 12, 6, 0, 0); // 2026-12-12 14:00 TW (Saturday)
+    expect(resolveDueDate("週日中午前", ref)).toEqual({ date: "2026-12-13", time: "12:00" });
+    expect(resolveDueDate("下週三", ref)).toEqual({ date: "2026-12-16", time: null });
+    expect(resolveDueDate("明天下午3點半", ref)).toEqual({ date: "2026-12-13", time: "15:30" });
+    expect(resolveDueDate("next Monday", ref)).toEqual({ date: "2026-12-14", time: null });
+
     expect(resolveDuePayload("2026-12-25", ref)).toEqual({ due_date: "2026-12-25" });
     expect(resolveDuePayload("12/25", ref)).toEqual({ due_date: "2026-12-25" });
     // January 5th when reference is Dec 12 rolls over to 2027-01-05
     expect(resolveDuePayload("1月5日", ref)).toEqual({ due_date: "2027-01-05" });
-    expect(resolveDuePayload("next Monday", ref)).toEqual({ due_string: "next Monday", due_lang: "en" });
-    expect(resolveDuePayload("下週三", ref)).toEqual({ due_string: "下週三", due_lang: "tw" });
+    expect(resolveDuePayload("週日中午前", ref, { mode: "date" })).toEqual({ due_datetime: "2026-12-13T12:00:00+08:00" });
+    expect(resolveDuePayload("週日中午前", ref, { mode: "deadline" })).toEqual({ deadline_date: "2026-12-13" });
+    expect(resolveDuePayload("週日中午前", ref, { mode: "both" })).toEqual({
+      due_datetime: "2026-12-13T12:00:00+08:00",
+      deadline_date: "2026-12-13",
+    });
+    expect(resolveDuePayload("需額外確認的排程", ref)).toEqual({ due_string: "需額外確認的排程", due_lang: "zh_TW" });
+    expect(resolveDuePayload("when vendor replies", ref)).toEqual({ due_string: "when vendor replies", due_lang: "en" });
   });
 });
 
 describe("Todoist API & user meeting name workflow", () => {
   test("connects Todoist encrypted, matches user action items, imports with fallback & deduplication, and isolates users", async () => {
+    mockIsPremium = false;
+    clearTodoistProfileCacheForTest();
     const alice = await memberClient("alice-todoist");
     const bob = await memberClient("bob-todoist");
 
@@ -245,11 +297,12 @@ describe("Todoist API & user meeting name workflow", () => {
     const badRes = await alice.req("PUT", "/api/todoist/token", { json: { token: "invalid_token_value" } });
     expect(badRes.status).toBe(401);
 
-    // Connects valid token and paginates projects
+    // Connects valid token and paginates projects + plan status
     const okRes = await alice.req("PUT", "/api/todoist/token", { json: { token: VALID_TOKEN } });
     expect(okRes.status).toBe(200);
     const okBody = (await okRes.json()) as any;
     expect(okBody.connected).toBe(true);
+    expect(okBody.isPremium).toBe(false);
     expect(okBody.projects.map((p: any) => p.id)).toEqual(["p_inbox", "p_work", "p_personal"]);
 
     // Token is encrypted in SQLite and never returned by /api/me or /api/auth/state
@@ -329,5 +382,57 @@ describe("Todoist API & user meeting name workflow", () => {
     expect((await alice.del("/api/todoist/token")).status).toBe(200);
     const afterDisc = (await (await alice.get("/api/todoist/status")).json()) as any;
     expect(afterDisc).toEqual({ connected: false, projectId: null });
+  });
+
+  test("uses due_datetime/due_date for Free accounts, deadline_date for Pro accounts, and falls back on 403", async () => {
+    clearTodoistProfileCacheForTest();
+    mockIsPremium = false;
+    const carol = await memberClient("carol-todoist-plan");
+    expect((await carol.req("PUT", "/api/todoist/token", { json: { token: VALID_TOKEN } })).status).toBe(200);
+
+    const md = `## 待辦事項
+| 負責人 | 事項 | 期限 |
+| --- | --- | --- |
+| Carol | Free task | 2026-12-20 12:00 |
+| Carol | Pro deadline task | 2026-12-21 |
+| Carol | Fallback task | 2026-12-22 |
+`;
+    const { meetingId, summaryId } = await createReadyMeetingWithSummary(carol, md);
+    const items = ((await (await carol.get(`/api/meetings/${meetingId}/summaries/${summaryId}/action-items`)).json()) as any).items;
+
+    // 1) Free account -> sets due_datetime, no deadline_date
+    const freeRes = await carol.post(`/api/meetings/${meetingId}/summaries/${summaryId}/todoist`, {
+      items: [items[0]],
+    });
+    expect(freeRes.status).toBe(200);
+    const freeSent = createdTodoistTasks[createdTodoistTasks.length - 1]!.body;
+    expect(freeSent.due_datetime).toBe("2026-12-20T12:00:00+08:00");
+    expect(freeSent.deadline_date).toBeUndefined();
+
+    // 2) Switch to Pro -> sets deadline_date
+    mockIsPremium = true;
+    clearTodoistProfileCacheForTest();
+    const projRes = (await (await carol.get("/api/todoist/projects")).json()) as any;
+    expect(projRes.isPremium).toBe(true);
+
+    const proRes = await carol.post(`/api/meetings/${meetingId}/summaries/${summaryId}/todoist`, {
+      items: [items[1]],
+      dueField: "deadline",
+    });
+    expect(proRes.status).toBe(200);
+    const proSent = createdTodoistTasks[createdTodoistTasks.length - 1]!.body;
+    expect(proSent.deadline_date).toBe("2026-12-21");
+    expect(proSent.due_date).toBeUndefined();
+
+    // 3) Cached Pro downgraded to Free -> 403 on deadline_date retries seamlessly with due_date
+    mockIsPremium = false;
+    const downgradeRes = await carol.post(`/api/meetings/${meetingId}/summaries/${summaryId}/todoist`, {
+      items: [items[2]],
+      dueField: "deadline",
+    });
+    expect(downgradeRes.status).toBe(200);
+    const fallbackSent = createdTodoistTasks[createdTodoistTasks.length - 1]!.body;
+    expect(fallbackSent.due_date).toBe("2026-12-22");
+    expect(fallbackSent.deadline_date).toBeUndefined();
   });
 });

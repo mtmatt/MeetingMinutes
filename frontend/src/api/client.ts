@@ -47,7 +47,7 @@ import type {
   User,
   VoiceOutcome,
   VoicesState, UsageRange, UsageReport, WorkerWake, Announcement, AnnouncementList, AdminAnnouncement, AnnouncementInput, PublicPricing, SellerInfo,
-  ActionItemsResponse, AdminMcpState, McpTokenInfo, McpTokenScope, McpTokensState, TodoistImportResult, TodoistProject } from "./types";
+  ActionItemsResponse, AdminMcpState, McpTokenInfo, McpTokenScope, McpTokensState, TodoistDueField, TodoistImportResult, TodoistProject } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -209,10 +209,10 @@ export const api = {
   // todoist & action items
   todoistStatus: () => get<{ connected: boolean; projectId: string | null }>("/todoist/status"),
   saveTodoistToken: (token: string, projectId?: string | null) =>
-    put<{ connected: boolean; projectId: string | null; projects: TodoistProject[] }>("/todoist/token", { token, ...(projectId !== undefined ? { projectId } : {}) }),
+    put<{ connected: boolean; projectId: string | null; projects: TodoistProject[]; isPremium?: boolean }>("/todoist/token", { token, ...(projectId !== undefined ? { projectId } : {}) }),
   updateTodoistSettings: (projectId: string | null) => patch<{ ok: true; projectId: string | null }>("/todoist/settings", { projectId }),
   disconnectTodoist: () => del<{ ok: true; connected: false }>("/todoist/token"),
-  todoistProjects: () => get<{ projects: TodoistProject[] }>("/todoist/projects"),
+  todoistProjects: () => get<{ projects: TodoistProject[]; isPremium?: boolean }>("/todoist/projects"),
   summaryActionItems: (meetingId: string, summaryId: string, name?: string) =>
     get<ActionItemsResponse>(
       `/meetings/${encodeURIComponent(meetingId)}/summaries/${encodeURIComponent(summaryId)}/action-items${name !== undefined ? `?name=${encodeURIComponent(name)}` : ""}`,
@@ -225,6 +225,7 @@ export const api = {
       projectId?: string | null;
       labels?: string[];
       saveAsDefaultProject?: boolean;
+      dueField?: TodoistDueField;
     },
   ) => post<TodoistImportResult>(`/meetings/${encodeURIComponent(meetingId)}/summaries/${encodeURIComponent(summaryId)}/todoist`, b),
 

@@ -2963,20 +2963,41 @@
   font-size: var(--step--1);
   word-break: break-all;
 }
-.mcp-copy-block {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-.mcp-copy-block pre {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow-x: auto;
-}
 .mcp-created-body {
   display: grid;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+}
+.mcp-created-body > * {
+  min-width: 0;
+}
+.mcp-created-body .copy-field {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.mcp-snippet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.mcp-snippet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.mcp-snippet-head .btn {
+  flex-shrink: 0;
+}
+.mcp-snippet pre {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0;
 }
 .mcp-scope-choices {
   display: grid;

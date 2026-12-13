@@ -6,7 +6,7 @@ import { httpError } from "../lib/util";
 import {
   TodoistError,
   disconnectTodoist,
-  listTodoistProjects,
+  getTodoistProjectsAndPlan,
   saveTodoistProject,
   saveTodoistToken,
 } from "../services/todoist";
@@ -46,7 +46,7 @@ todoistRoutes.put("/token", async (c) => {
   );
   try {
     const res = await saveTodoistToken(user.id, input.token, input.projectId);
-    return c.json({ connected: true, projectId: res.projectId, projects: res.projects });
+    return c.json({ connected: true, projectId: res.projectId, projects: res.projects, isPremium: res.isPremium });
   } catch (e) {
     if (e instanceof TodoistError) httpError(e.status, e.message, e.code);
     throw e;
@@ -75,8 +75,8 @@ todoistRoutes.get("/projects", async (c) => {
   const user = c.get("user");
   checkLimit(todoistProjectsLimiter, user.id, "Too many Todoist project lookups. Try again shortly.");
   try {
-    const projects = await listTodoistProjects(user);
-    return c.json({ projects });
+    const { projects, isPremium } = await getTodoistProjectsAndPlan(user);
+    return c.json({ projects, isPremium });
   } catch (e) {
     if (e instanceof TodoistError) httpError(e.status, e.message, e.code);
     throw e;

@@ -200,6 +200,11 @@ const TOOL_DEFINITIONS: McpToolDef[] = [
         userName: { type: "string", maxLength: 200, description: "Optional name override for owner filtering." },
         projectId: { type: "string", maxLength: 64, description: "Optional Todoist project ID; defaults to the user's configured project or Inbox." },
         labels: { type: "array", items: { type: "string", maxLength: 64 }, maxItems: 10 },
+        dueField: {
+          type: "string",
+          enum: ["auto", "date", "deadline", "both"],
+          description: "Where to store resolved due dates: 'deadline' (Todoist Pro), 'date' (schedule date), 'both', or 'auto' (deadline for Pro, date for Free).",
+        },
         dryRun: { type: "boolean", description: "Preview which items would be imported without calling Todoist (default false)." },
       },
     },
@@ -336,6 +341,7 @@ const exportTodoistSchema = z.object({
   userName: z.string().trim().max(200).optional(),
   projectId: z.string().trim().max(64).optional(),
   labels: z.array(z.string().trim().min(1).max(64)).max(10).optional(),
+  dueField: z.enum(["auto", "date", "deadline", "both"]).optional(),
   dryRun: z.boolean().default(false),
 });
 
@@ -678,7 +684,7 @@ async function runTool(name: string, rawArgs: unknown, ctx: McpContext) {
       }
       const parsed = exportTodoistSchema.safeParse(argsObj);
       if (!parsed.success) return toolError(formatZodError(parsed.error));
-      const { meetingId, summaryId, onlyMine, userName, projectId, labels, dryRun } = parsed.data;
+      const { meetingId, summaryId, onlyMine, userName, projectId, labels, dueField, dryRun } = parsed.data;
 
       const m = ownedMeeting(user.id, meetingId);
       if (!m) return toolError("Meeting not found.");
@@ -736,6 +742,7 @@ async function runTool(name: string, rawArgs: unknown, ctx: McpContext) {
           projectId,
           labels,
           origin,
+          dueField,
         });
         return toolJson({
           dryRun: false,

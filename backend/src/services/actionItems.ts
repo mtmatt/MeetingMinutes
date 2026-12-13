@@ -101,6 +101,9 @@ export function ownerMatchesNames(owner: string | null, userNames: string[]): bo
   return false;
 }
 
+const DUE_PLACEHOLDER_REMARK_RE =
+  /^(?:[-—–]+|n\/?a|tbd|none|unspecified|not specified|未定|未指定|無|尚無|待定)\s*[（(]([^()（）]+)[）)]$/i;
+
 function cleanDue(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const cleaned = stripInlineMarkdown(raw).trim();
@@ -305,13 +308,30 @@ export function extractActionItems(markdown: string, userNames: string[] = []): 
     notes: string | null;
     completed: boolean;
   }) => {
-    const { cleanText, timestampSec } = extractTimestamp(stripInlineMarkdown(raw.task));
+    const taskTs = extractTimestamp(stripInlineMarkdown(raw.task));
+    const cleanText = taskTs.cleanText;
     if (!cleanText || PLACEHOLDER_TASK_RE.test(cleanText)) return;
     const ownerClean = raw.owner ? stripInlineMarkdown(raw.owner) : null;
     const owner = ownerClean && !isPlaceholderOwner(ownerClean) ? ownerClean : null;
-    const due = cleanDue(raw.due);
-    let notes = raw.notes ? extractTimestamp(stripInlineMarkdown(raw.notes)).cleanText : null;
+
+    const dueTs = raw.due ? extractTimestamp(stripInlineMarkdown(raw.due)) : { cleanText: "", timestampSec: null };
+    const notesTs = raw.notes ? extractTimestamp(stripInlineMarkdown(raw.notes)) : { cleanText: "", timestampSec: null };
+    let due = cleanDue(dueTs.cleanText);
+    let notes: string | null = notesTs.cleanText || null;
     if (notes && PLACEHOLDER_TASK_RE.test(notes)) notes = null;
+
+    if (due) {
+      const remarkMatch = due.match(DUE_PLACEHOLDER_REMARK_RE);
+      if (remarkMatch) {
+        const extra = remarkMatch[1]!.trim();
+        due = null;
+        if (extra && (!notes || !notes.includes(extra))) {
+          notes = notes ? `${notes} · ${extra}` : extra;
+        }
+      }
+    }
+
+    const timestampSec = taskTs.timestampSec ?? dueTs.timestampSec ?? notesTs.timestampSec;
     const hash = actionHash(owner, cleanText);
     if (seenHashes.has(hash)) return;
     seenHashes.add(hash);

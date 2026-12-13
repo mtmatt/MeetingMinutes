@@ -1719,7 +1719,24 @@
 
 .todoist-modal {
   display: grid;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+}
+.todoist-section-identity {
+  gap: 10px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--rule);
+}
+.todoist-section-items {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.todoist-section-target {
+  padding-top: 18px;
+  border-top: 1px solid var(--rule);
+  min-width: 0;
 }
 .todoist-name-row {
   display: flex;
@@ -1733,13 +1750,13 @@
 .todoist-speaker-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 .todoist-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
+  gap: 6px;
+  padding: 5px 12px;
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius-pill);
   background: var(--surface);
@@ -1766,7 +1783,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 .todoist-select-actions {
   display: flex;
@@ -1775,30 +1792,30 @@
 .todoist-item-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 2px 4px 2px 0;
   display: grid;
-  gap: 8px;
+  gap: 12px;
   max-height: 360px;
   overflow-y: auto;
 }
 .todoist-item {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 12px;
+  padding: 14px 16px;
   border: 1px solid var(--rule);
   border-radius: var(--radius-m);
   background: var(--surface);
 }
 .todoist-item.is-mine {
-  border-color: color-mix(in oklab, var(--accent) 40%, var(--rule));
+  border-color: color-mix(in oklab, var(--accent) 42%, var(--rule));
 }
 .todoist-item.is-imported {
-  opacity: 0.72;
+  opacity: 0.78;
   background: var(--surface-2);
 }
 .todoist-item-check {
-  padding-top: 3px;
+  padding-top: 4px;
   display: grid;
   place-items: center;
 }
@@ -1812,7 +1829,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .todoist-item-title-input {
   width: 100%;
@@ -1821,8 +1838,9 @@
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: var(--step--1);
+  font-size: var(--step-0);
   font-weight: 500;
+  line-height: 1.45;
   padding: 2px 0;
 }
 .todoist-item-title-input:focus {
@@ -1832,8 +1850,29 @@
 .todoist-item-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 12px;
   align-items: center;
+  font-size: var(--step--2);
+  color: var(--ink-2);
+}
+.todoist-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.todoist-meta-item.is-mine {
+  color: var(--ink);
+  font-weight: 600;
+}
+.todoist-meta-item svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--ink-3);
+}
+.todoist-meta-item.is-mine svg {
+  color: var(--accent);
 }
 .todoist-item-meta .pill {
   font-size: var(--step--2);
@@ -1850,12 +1889,12 @@
 }
 .todoist-item-notes {
   font-size: var(--step--2);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 .todoist-target-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 16px;
 }
 @media (max-width: 600px) {
   .todoist-target-grid {

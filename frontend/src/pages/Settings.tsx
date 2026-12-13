@@ -548,25 +548,34 @@ function TodoistSection() {
   );
 }
 
-function CopyableBlock({ text }: { text: string }) {
+function CopyButton({ text }: { text: string }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   return (
-    <div className="mcp-copy-block">
+    <button
+      type="button"
+      className="btn btn-sm"
+      onClick={async () => {
+        await navigator.clipboard.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }}
+    >
+      {copied ? <Check /> : <Copy />} {copied ? t("common.copied") : t("common.copy")}
+    </button>
+  );
+}
+
+function CopyableSnippet({ label, text }: { label: string; text: string }) {
+  return (
+    <div className="mcp-snippet">
+      <div className="mcp-snippet-head">
+        <span className="field-label">{label}</span>
+        <CopyButton text={text} />
+      </div>
       <pre className="mono asr-env" tabIndex={0}>
         {text}
       </pre>
-      <button
-        type="button"
-        className="btn btn-sm"
-        onClick={async () => {
-          await navigator.clipboard.writeText(text);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }}
-      >
-        {copied ? <Check /> : <Copy />} {copied ? t("common.copied") : t("common.copy")}
-      </button>
     </div>
   );
 }
@@ -790,31 +799,30 @@ function McpSection() {
               <KeyRound />
               <div>{t("mcp.createdOnce")}</div>
             </div>
-            <CopyableBlock text={createdToken.token} />
-            <div className="field">
-              <span className="field-label">{t("mcp.snippetClaude")}</span>
-              <CopyableBlock
-                text={`claude mcp add --transport http meetingminutes ${endpoint} --header "Authorization: Bearer ${createdToken.token}"`}
-              />
+            <div className="copy-field">
+              <code className="mono">{createdToken.token}</code>
+              <CopyButton text={createdToken.token} />
             </div>
-            <div className="field">
-              <span className="field-label">{t("mcp.snippetJson")}</span>
-              <CopyableBlock
-                text={JSON.stringify(
-                  {
-                    mcpServers: {
-                      meetingminutes: {
-                        type: "http",
-                        url: endpoint,
-                        headers: { Authorization: `Bearer ${createdToken.token}` },
-                      },
+            <CopyableSnippet
+              label={t("mcp.snippetClaude")}
+              text={`claude mcp add --transport http meetingminutes ${endpoint} --header "Authorization: Bearer ${createdToken.token}"`}
+            />
+            <CopyableSnippet
+              label={t("mcp.snippetJson")}
+              text={JSON.stringify(
+                {
+                  mcpServers: {
+                    meetingminutes: {
+                      type: "http",
+                      url: endpoint,
+                      headers: { Authorization: `Bearer ${createdToken.token}` },
                     },
                   },
-                  null,
-                  2,
-                )}
-              />
-            </div>
+                },
+                null,
+                2,
+              )}
+            />
           </div>
         </Modal>
       )}

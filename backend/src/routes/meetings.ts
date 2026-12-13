@@ -34,7 +34,7 @@ import {
 } from "../services/meetings";
 import { currentSpeakerNames, parseNameMap, reconcileSpeakerNames, renameSpeaker } from "../services/speakerNames";
 import { effectiveMeetingNames, extractActionItems } from "../services/actionItems";
-import { TodoistError, importActionItemsToTodoist, listImportedItems, saveTodoistProject } from "../services/todoist";
+import { TodoistError, importActionItemsToTodoist, listImportedItems, resolveDueDate, saveTodoistProject } from "../services/todoist";
 import { enqueueVoiceprint, recognitionEnabled, speakerNamed, speakerVoiceAction } from "../services/voices";
 import { cancelSummary, chargeCanceledRunningSummary, enqueueSummary, renderTranscript, summaryInputTokens, summaryPublic } from "../services/summarizer";
 import { getTemplateFor } from "../services/templates";
@@ -889,9 +889,11 @@ meetingRoutes.get("/:id/summaries/:sid/action-items", (c) => {
 
   const items = extractActionItems(s.content, effectiveNames);
   const imported = listImportedItems(user.id, s.id);
+  const refMs = m.occurred_at ?? m.created_at;
   return c.json({
     items: items.map((it) => ({
       ...it,
+      resolvedDue: it.due ? resolveDueDate(it.due, refMs) : null,
       imported: imported.get(it.hash) ?? null,
     })),
     effectiveNames,
@@ -932,6 +934,7 @@ meetingRoutes.post("/:id/summaries/:sid/todoist", async (c) => {
       projectId: z.string().trim().max(64).nullable().optional(),
       labels: z.array(z.string().trim().min(1).max(64)).max(10).optional(),
       saveAsDefaultProject: z.boolean().optional(),
+      dueField: z.enum(["auto", "date", "deadline", "both"]).optional(),
     }),
     TEXT_JSON_LIMIT_BYTES,
   );
@@ -945,6 +948,7 @@ meetingRoutes.post("/:id/summaries/:sid/todoist", async (c) => {
       projectId: input.projectId,
       labels: input.labels,
       origin: new URL(c.req.url).origin,
+      dueField: input.dueField,
     });
     return c.json(result);
   } catch (e) {
