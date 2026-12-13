@@ -10,6 +10,30 @@ import { normalizeName, parseMeetingNames } from "../lib/meetingNames";
 import { Modal } from "./Modal";
 import { useToast } from "./Toast";
 
+function safeTodoistUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
+    if (u.protocol === "https:" && (host === "todoist.com" || host.endsWith(".todoist.com"))) {
+      return u.toString();
+    }
+  } catch {
+    /* ignore invalid URLs */
+  }
+  return null;
+}
+
+function SafeTodoistLink({ url, label }: { url: string | null | undefined; label: string }) {
+  const safe = safeTodoistUrl(url);
+  if (!safe) return null;
+  return (
+    <a href={safe} target="_blank" rel="noopener noreferrer" aria-label={label}>
+      <ExternalLink />
+    </a>
+  );
+}
+
 export function TodoistImportModal({
   meeting,
   summary,
@@ -372,11 +396,7 @@ export function TodoistImportModal({
                             {isImported && (
                               <span className="pill accent">
                                 <Check /> {t("todoist.importedBadge")}
-                                {it.imported?.url && (
-                                  <a href={it.imported.url} target="_blank" rel="noopener noreferrer" aria-label={t("todoist.openTask")}>
-                                    <ExternalLink />
-                                  </a>
-                                )}
+                                <SafeTodoistLink url={it.imported?.url} label={t("todoist.openTask")} />
                               </span>
                             )}
                           </div>

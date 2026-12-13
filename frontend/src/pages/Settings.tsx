@@ -580,6 +580,26 @@ function CopyableSnippet({ label, text }: { label: string; text: string }) {
   );
 }
 
+/** Allow only clean HTTP/HTTPS MCP endpoints; fall back to current browser origin otherwise. */
+function safeMcpEndpoint(raw: string | null | undefined): string {
+  const fallback = `${window.location.origin}/mcp`;
+  if (!raw) return fallback;
+  try {
+    const u = new URL(raw);
+    if ((u.protocol === "https:" || u.protocol === "http:") && !u.username && !u.password && !u.search && !u.hash) {
+      return u.toString();
+    }
+  } catch {
+    /* ignore malformed or untrusted endpoint strings */
+  }
+  return fallback;
+}
+
+/** POSIX single-quote escaping so untrusted values cannot inject shell metacharacters. */
+function shQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
 function McpSection() {
   const { t, locale } = useI18n();
   const toast = useToast();
@@ -633,7 +653,7 @@ function McpSection() {
   };
 
   const mbUsed = data ? (data.usageToday.bytesOut / (1024 * 1024)).toFixed(2) : "0";
-  const endpoint = data?.endpoint ?? `${window.location.origin}/mcp`;
+  const endpoint = safeMcpEndpoint(data?.endpoint);
 
   return (
     <Section title={t("mcp.sectionTitle")} lede={t("mcp.sectionLede")}>
@@ -805,7 +825,7 @@ function McpSection() {
             </div>
             <CopyableSnippet
               label={t("mcp.snippetClaude")}
-              text={`claude mcp add --transport http meetingminutes ${endpoint} --header "Authorization: Bearer ${createdToken.token}"`}
+              text={`claude mcp add --transport http meetingminutes ${shQuote(endpoint)} --header ${shQuote(`Authorization: Bearer ${createdToken.token}`)}`}
             />
             <CopyableSnippet
               label={t("mcp.snippetJson")}

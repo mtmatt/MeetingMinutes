@@ -30,13 +30,13 @@ export const EVENT_KINDS = {
   /** An invitation, reset, setup, confirmation or enrollment code that does not exist. */
   bad_token: { severity: "warn", points: 1 },
   /** A state-changing request without the site's own header, or from another origin. */
-  csrf: { severity: "warn", points: 1 },
+  csrf: { severity: "warn", points: 0 },
   /** A path only vulnerability scanners ask for (/wp-login.php, /.env…). */
   probe: { severity: "warn", points: 2 },
   /** A worker API call with a wrong token. */
   worker_auth: { severity: "warn", points: 2 },
   /** An MCP call (/mcp) with an invalid or expired token. */
-  mcp_auth: { severity: "warn", points: 2 },
+  mcp_auth: { severity: "warn", points: 1 },
   /** An authenticated MCP agent hit a rate/concurrency/quota limit (logged, never blocks the user's IP). */
   mcp_rate_limited: { severity: "info", points: 0 },
   /**
@@ -143,6 +143,20 @@ export function normalizeIp(ip: string): string {
     if (parsed && parsed.v === 6) return formatIpv6(parsed.n);
   }
   return a;
+}
+
+/** Rate-limit bucket key for a client IP (groups public IPv6 addresses into /64 prefixes). */
+export function rateLimitIpKey(ip: string): string {
+  const norm = normalizeIp(ip);
+  if (norm === "::1") return "::1";
+  if (isIP(norm) === 6) {
+    const parsed = ipToBigInt(norm);
+    if (parsed && parsed.v === 6) {
+      const masked = (parsed.n >> 64n) << 64n;
+      return `${formatIpv6(masked)}/64`;
+    }
+  }
+  return norm;
 }
 
 function ipToBigInt(ip: string): { v: 4 | 6; n: bigint } | null {

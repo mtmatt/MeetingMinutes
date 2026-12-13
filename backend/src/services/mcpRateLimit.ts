@@ -14,8 +14,13 @@ interface HitEntry {
  */
 export class WeightedSlidingWindow {
   private hits = new Map<string, HitEntry[]>();
+  private lastSweepAt = 0;
 
-  constructor(private readonly windowMs: number) {}
+  constructor(
+    private readonly windowMs: number,
+    private readonly maxKeys: number = 50_000,
+    private readonly sweepCooldownMs: number = 10_000,
+  ) {}
 
   private activeEntries(key: string, t: number): HitEntry[] {
     const raw = this.hits.get(key);
@@ -89,12 +94,28 @@ export class WeightedSlidingWindow {
     } else {
       entries.push({ at: t, weight });
     }
+    this.hits.delete(key);
     this.hits.set(key, entries);
-    if (this.hits.size > 50_000) this.sweep(t);
+    if (this.hits.size > this.maxKeys) {
+      if (t - this.lastSweepAt >= this.sweepCooldownMs) {
+        this.sweep(t);
+        this.lastSweepAt = t;
+      }
+      while (this.hits.size > this.maxKeys) {
+        const oldest = this.hits.keys().next().value;
+        if (oldest === undefined) break;
+        this.hits.delete(oldest);
+      }
+    }
+  }
+
+  keyCount(): number {
+    return this.hits.size;
   }
 
   clear(): void {
     this.hits.clear();
+    this.lastSweepAt = 0;
   }
 
   private sweep(t: number): void {

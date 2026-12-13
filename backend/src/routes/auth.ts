@@ -45,6 +45,7 @@ import { checkSetupToken, clearSetupToken } from "../auth/setup";
 import { consumeInvite, createInvite, findInvite, revokeResetLinks } from "../auth/invites";
 import { httpError } from "../lib/util";
 import { knownAddress, recordEvent } from "../services/security";
+import { revokeAllUserMcpTokens } from "../services/mcpTokens";
 import { publicSummarizerInfo } from "../services/summarySettings";
 import { publicMediaPolicy } from "../services/mediaCompaction";
 import { hasExternalWorkers } from "../services/workerKeys";
@@ -387,6 +388,7 @@ authRoutes.post("/invites/:token/accept", async (c) => {
       db.query("UPDATE users SET password_hash = $h, updated_at = $t WHERE id = $id").run({ id: target.id, h: passwordHash, t: now() });
       revokeResetLinks(target.id);
       deleteUserSessions(target.id);
+      revokeAllUserMcpTokens(target.id);
     })();
     recordEvent("account", { ip, username: target.username, userId: target.id, detail: "password reset with a link" });
     userId = target.id;
@@ -508,6 +510,7 @@ meRoutes.post("/password", async (c) => {
   if (p) httpError(422, p, "weak_password");
   await setPassword(user.id, input.next);
   deleteUserSessions(user.id, c.get("session").id);
+  revokeAllUserMcpTokens(user.id);
   recordEvent("account", { ip, username: user.username, userId: user.id, detail: "password changed" });
   return c.json({ ok: true });
 });

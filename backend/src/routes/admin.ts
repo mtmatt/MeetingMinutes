@@ -8,6 +8,7 @@ import { config } from "../config";
 import { requireAdmin, requireUser } from "../auth/middleware";
 import { MAX_INVITE_USES, createInvite, inviteStatus, revokeResetLinks, type InviteRow } from "../auth/invites";
 import { deleteUserSessions, findUserById, publicUser } from "../auth/service";
+import { revokeAllUserMcpTokens } from "../services/mcpTokens";
 import { db, now } from "../db";
 import { httpError, parseJson } from "../lib/util";
 import {
@@ -138,6 +139,7 @@ adminRoutes.patch("/users/:id", async (c) => {
   if (input.disabled) {
     deleteUserSessions(target.id);
     revokeResetLinks(target.id);
+    revokeAllUserMcpTokens(target.id);
   }
   const by = `by ${me.username}`;
   if (input.role === "admin" && target.role !== "admin") {

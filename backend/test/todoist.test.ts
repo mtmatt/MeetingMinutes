@@ -1,11 +1,17 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { config } from "../src/config";
 import { db } from "../src/db";
+import { decryptSecret, encryptSecret, isLegacySecretFormat } from "../src/lib/crypto";
 import { extractActionItems } from "../src/services/actionItems";
 import { clearTodoistProfileCacheForTest, resolveDueDate, resolveDuePayload, setTodoistBaseUrlForTest } from "../src/services/todoist";
 import { Client, memberClient, waitFor, worker } from "./helpers";
 
 let fakeTodoistServer: ReturnType<typeof Bun.serve>;
 let mockIsPremium = false;
+let mockCustomTaskUrl: string | null = null;
+let mockTaskDelayMs = 0;
+let mockDeadline403Count = 0;
 const createdTodoistTasks: { token: string; body: Record<string, unknown> }[] = [];
 const VALID_TOKEN = "todoist_valid_secret_token_12345";
 
@@ -48,8 +54,12 @@ beforeAll(() => {
         });
       }
       if (req.method === "POST" && url.pathname === "/api/v1/tasks") {
+        if (mockTaskDelayMs > 0) {
+          await new Promise((r) => setTimeout(r, mockTaskDelayMs));
+        }
         const body = (await req.json()) as Record<string, unknown>;
         if (body.deadline_date && !mockIsPremium) {
+          mockDeadline403Count++;
           return new Response(JSON.stringify({ error: "Deadlines require Todoist Pro." }), {
             status: 403,
             headers: { "Content-Type": "application/json" },
@@ -66,7 +76,7 @@ beforeAll(() => {
         return Response.json({
           id,
           content: body.content,
-          url: `https://app.todoist.com/app/task/${id}`,
+          url: mockCustomTaskUrl ?? `https://app.todoist.com/app/task/${id}`,
         });
       }
       return new Response("Not found", { status: 404 });
@@ -309,7 +319,7 @@ describe("Todoist API & user meeting name workflow", () => {
     const dbRow = db
       .query<{ todoist_token_enc: string | null }, { u: string }>("SELECT todoist_token_enc FROM users WHERE username = $u")
       .get({ u: "alice-todoist" })!;
-    expect(dbRow.todoist_token_enc).toStartWith("v1:");
+    expect(dbRow.todoist_token_enc).toStartWith("v2:");
     expect(dbRow.todoist_token_enc).not.toContain(VALID_TOKEN);
 
     const meRes = (await (await alice.get("/api/me")).json()) as any;
@@ -372,7 +382,9 @@ describe("Todoist API & user meeting name workflow", () => {
     expect(sentTask.labels).toEqual(["meeting"]);
     expect(sentTask.due_string).toBeUndefined();
     expect(String(sentTask.description)).toContain("Due: unparseable-chinese-date");
-    expect(String(sentTask.description)).toContain(`/m/${meetingId}?t=15`);
+    expect(String(sentTask.description)).toContain("Timestamp: [00:00:15]");
+    expect(String(sentTask.description)).not.toContain("http://");
+    expect(String(sentTask.description)).not.toContain("https://");
 
     // Subsequent action-items query marks it imported
     const afterItems = (await (await alice.get(`/api/meetings/${meetingId}/summaries/${summaryId}/action-items`)).json()) as any;
@@ -434,5 +446,144 @@ describe("Todoist API & user meeting name workflow", () => {
     const fallbackSent = createdTodoistTasks[createdTodoistTasks.length - 1]!.body;
     expect(fallbackSent.due_date).toBe("2026-12-22");
     expect(fallbackSent.deadline_date).toBeUndefined();
+  });
+
+  test("encrypts with v2 HKDF + AAD binding and lazily upgrades legacy v1 ciphertexts", async () => {
+    const enc = encryptSecret("tok_secret", "mm:todoist_token:u1");
+    expect(enc.startsWith("v2:")).toBe(true);
+    expect(isLegacySecretFormat(enc)).toBe(false);
+    expect(decryptSecret(enc, "mm:todoist_token:u1")).toBe("tok_secret");
+    expect(() => decryptSecret(enc, "mm:todoist_token:u2")).toThrow();
+    expect(() => decryptSecret(enc)).toThrow();
+
+    // Synthesize a legacy v1 ciphertext encrypted with v1 key derivation
+    const keyV1 = createHash("sha256").update(`mm:secret:v1:${config.secretKey}`).digest();
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", keyV1, iv);
+    const ct = Buffer.concat([cipher.update(VALID_TOKEN, "utf8"), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const legacyEnc = `v1:${iv.toString("base64url")}:${tag.toString("base64url")}:${ct.toString("base64url")}`;
+    expect(isLegacySecretFormat(legacyEnc)).toBe(true);
+
+    const legacyUser = await memberClient("legacy-v1-todoist");
+    db.query("UPDATE users SET todoist_token_enc = $enc WHERE username = $u").run({
+      enc: legacyEnc,
+      u: "legacy-v1-todoist",
+    });
+
+    const projRes = await legacyUser.get("/api/todoist/projects");
+    expect(projRes.status).toBe(200);
+    const upgraded = db
+      .query<{ id: string; todoist_token_enc: string | null }, { u: string }>(
+        "SELECT id, todoist_token_enc FROM users WHERE username = $u",
+      )
+      .get({ u: "legacy-v1-todoist" })!;
+    expect(upgraded.todoist_token_enc).toStartWith("v2:");
+    expect(decryptSecret(upgraded.todoist_token_enc!, `mm:todoist_token:${upgraded.id}`)).toBe(VALID_TOKEN);
+  });
+
+  test("handles pathological action-item markdown and due strings in linear time (no ReDoS)", () => {
+    const t0 = performance.now();
+    const badMd = [
+      "## Action Items",
+      `- [ ] **${"a".repeat(1200)}** (${" ".repeat(800)}due: 2026-12-31) [x](y`,
+      `- [ ] ${"[link](".repeat(250)} ${"  ".repeat(1200)}(owner: Alice${" ".repeat(800)})`,
+      `- [ ] Short item with many parens ${"(".repeat(200)} (owner: Alice)`,
+    ].join("\n");
+    const parsed = extractActionItems(badMd, ["Alice"]);
+    expect(parsed.length).toBeGreaterThanOrEqual(2);
+    resolveDueDate(`${" ".repeat(80)}明天${" 下午".repeat(30)}`, Date.now());
+    resolveDueDate(`2026-12-20 ${"12:".repeat(30)}`, Date.now());
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+
+  test("sanitizes unsafe Todoist URLs, trusts only PUBLIC_URL links, downgrades 403 once per batch, and rejects concurrent exports", async () => {
+    clearTodoistProfileCacheForTest();
+    mockIsPremium = true;
+    const secUser = await memberClient("sec-todoist-user");
+    expect((await secUser.req("PUT", "/api/todoist/token", { json: { token: VALID_TOKEN } })).status).toBe(200);
+
+    const md = `## Action Items
+| Owner | Task | Due |
+| --- | --- | --- |
+| SecUser | Task JS scheme | 2026-12-23 |
+| SecUser | Task evil host | 2026-12-24 |
+| SecUser | Task trusted link | 2026-12-25 |
+| SecUser | Batch Free A | 2026-12-26 |
+| SecUser | Batch Free B | 2026-12-27 |
+`;
+    const { meetingId, summaryId } = await createReadyMeetingWithSummary(secUser, md);
+    const allItems = ((await (await secUser.get(`/api/meetings/${meetingId}/summaries/${summaryId}/action-items`)).json()) as any)
+      .items;
+
+    // 1) Unsafe URLs in Todoist API response are rejected and never stored/returned
+    try {
+      mockCustomTaskUrl = "javascript:alert(1)";
+      const jsRes = await secUser.post(`/api/meetings/${meetingId}/summaries/${summaryId}/todoist`, {
+        items: [allItems[0]],
+      });
+      expect(jsRes.status).toBe(200);
+      expect(((await jsRes.json()) as any).created[0].url).toBeNull();
+
+      mockCustomTaskUrl = "https://evil.example/task/1";
+      const evilRes = await secUser.post(`/api/meetings/${meetingId}/summaries/${summaryId}/todoist`, {
+        items: [allItems[1]],
+      });
+      expect(evilRes.status).toBe(200);
+      expect(((await evilRes.json()) as any).created[0].url).toBeNull();
+    } finally {
+      mockCustomTaskUrl = null;
+    }
+    const checkStored = (await (await secUser.get(`/api/meetings/${meetingId}/summaries/${summaryId}/action-items`)).json()) as any;
+    expect(checkStored.items[0].imported.url).toBeNull();
+    expect(checkStored.items[1].imported.url).toBeNull();
+
+    // 2) Only configured PUBLIC_URL appears in task links even under spoofed Host header
+    const prevPublicUrl = config.publicUrl;
+    try {
+      (config as any).publicUrl = "https://minutes.example.com";
+      const linkRes = await secUser.req("POST", `/api/meetings/${meetingId}/summaries/${summaryId}/todoist`, {
+        json: { items: [allItems[2]] },
+        headers: { host: "evil.example" },
+      });
+      expect(linkRes.status).toBe(200);
+      const sent = createdTodoistTasks[createdTodoistTasks.length - 1]!.body;
+      expect(String(sent.description)).toContain(`https://minutes.example.com/m/${meetingId}`);
+      expect(String(sent.description)).not.toContain("evil.example");
+    } finally {
+      (config as any).publicUrl = prevPublicUrl;
+    }
+
+    // 3) Cached Pro downgraded to Free triggers 403 at most once per multi-item batch
+    mockIsPremium = false;
+    mockDeadline403Count = 0;
+    const batchRes = await secUser.post(`/api/meetings/${meetingId}/summaries/${summaryId}/todoist`, {
+      items: [allItems[3], allItems[4]],
+      dueField: "deadline",
+    });
+    expect(batchRes.status).toBe(200);
+    const batchBody = (await batchRes.json()) as any;
+    expect(batchBody.created).toHaveLength(2);
+    expect(mockDeadline403Count).toBe(1);
+    const lastTwo = createdTodoistTasks.slice(-2);
+    expect(lastTwo[0]!.body.due_date).toBe("2026-12-26");
+    expect(lastTwo[1]!.body.due_date).toBe("2026-12-27");
+
+    // 4) Per-user concurrent Todoist export rejection (429)
+    try {
+      mockTaskDelayMs = 150;
+      const [r1, r2] = await Promise.all([
+        secUser.post(`/api/meetings/${meetingId}/summaries/${summaryId}/todoist`, {
+          items: [{ task: "Concurrent export A" }],
+        }),
+        secUser.post(`/api/meetings/${meetingId}/summaries/${summaryId}/todoist`, {
+          items: [{ task: "Concurrent export B" }],
+        }),
+      ]);
+      const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([200, 429]);
+    } finally {
+      mockTaskDelayMs = 0;
+    }
   });
 });

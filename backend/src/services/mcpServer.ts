@@ -12,7 +12,8 @@ export const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 
 export const MAX_MCP_REQUEST_BYTES = 32 * 1024;
 export const MAX_MCP_RESPONSE_BYTES = 64 * 1024;
-const MAX_SUMMARY_CONTENT_CHARS = 56_000;
+const MCP_ENVELOPE_BUDGET = MAX_MCP_RESPONSE_BYTES - 512;
+const MAX_SUMMARY_CONTENT_BYTES = 44_000;
 
 export interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -32,6 +33,7 @@ export interface McpContext {
   user: UserRow;
   token: McpTokenRow;
   origin: string | null;
+  signal?: AbortSignal;
 }
 
 export function negotiateProtocolVersion(requested: unknown): string {
@@ -53,7 +55,7 @@ const TOOL_COSTS: Record<string, number> = {
 
 /** Weighted cost units per MCP operation for burst/hour rate limiting. */
 export function operationCost(method: string, toolName?: unknown): number {
-  if (method === "tools/call" && typeof toolName === "string") {
+  if (method === "tools/call" && typeof toolName === "string" && Object.hasOwn(TOOL_COSTS, toolName)) {
     return TOOL_COSTS[toolName] ?? 1;
   }
   return 1;
@@ -220,49 +222,85 @@ function toolError(message: string) {
   };
 }
 
+/** Truncate a string to at most `maxBytes` UTF-8 bytes on a valid code-point boundary. */
+function truncateUtf8(s: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  if (Buffer.byteLength(s, "utf8") <= maxBytes) return s;
+  const buf = Buffer.from(s, "utf8");
+  let end = Math.min(buf.length, maxBytes);
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) end--;
+  return buf.subarray(0, end).toString("utf8");
+}
+
+function mcpToolPayload(text: string) {
+  return { content: [{ type: "text", text }] };
+}
+
+function serializedEnvelopeBytes(text: string): number {
+  return Buffer.byteLength(JSON.stringify(mcpToolPayload(text)), "utf8");
+}
+
 function toolJson(data: unknown) {
   let json = JSON.stringify(data);
-  if (Buffer.byteLength(json, "utf8") <= MAX_MCP_RESPONSE_BYTES - 1024) {
-    return { content: [{ type: "text", text: json }] };
+  if (serializedEnvelopeBytes(json) <= MCP_ENVELOPE_BUDGET) {
+    return mcpToolPayload(json);
   }
-  // Safe structural trimming if a response approaches the 64 KB envelope cap.
+  // Safe structural trimming checking actual serialized MCP envelope byte length
+  // (accounting for JSON double-escaping inside content[0].text and multibyte UTF-8).
   if (data && typeof data === "object") {
-    const obj: Record<string, unknown> = { ...(data as Record<string, unknown>), truncated: true };
-    if (typeof obj.content === "string") {
-      obj.content = obj.content.slice(0, 40_000) + "\n\n…(truncated)";
-    } else if (typeof obj.transcript === "string") {
-      obj.transcript = obj.transcript.slice(0, 40_000) + "\n\n…(truncated)";
-    } else if (Array.isArray(obj.meetings) && obj.meetings.length > 5) {
-      obj.meetings = obj.meetings.slice(0, Math.max(1, Math.floor(obj.meetings.length / 2)));
-    } else if (Array.isArray(obj.items) && obj.items.length > 10) {
-      obj.items = obj.items.slice(0, Math.max(1, Math.floor(obj.items.length / 2)));
+    const base: Record<string, unknown> = { ...(data as Record<string, unknown>), truncated: true };
+    const stringField =
+      typeof base.content === "string" ? "content" : typeof base.transcript === "string" ? "transcript" : null;
+    if (stringField) {
+      const original = base[stringField] as string;
+      let budget = 32_000;
+      while (budget >= 256) {
+        const candidate = {
+          ...base,
+          [stringField]: truncateUtf8(original, budget) + "\n\n…(truncated)",
+        };
+        json = JSON.stringify(candidate);
+        if (serializedEnvelopeBytes(json) <= MCP_ENVELOPE_BUDGET) {
+          return mcpToolPayload(json);
+        }
+        budget = Math.floor(budget / 2);
+      }
+    } else if (Array.isArray(base.meetings) || Array.isArray(base.items)) {
+      const arrKey = Array.isArray(base.meetings) ? "meetings" : "items";
+      let arr = base[arrKey] as unknown[];
+      while (arr.length > 1) {
+        arr = arr.slice(0, Math.max(1, Math.floor(arr.length / 2)));
+        json = JSON.stringify({ ...base, [arrKey]: arr });
+        if (serializedEnvelopeBytes(json) <= MCP_ENVELOPE_BUDGET) {
+          return mcpToolPayload(json);
+        }
+      }
+    } else {
+      json = JSON.stringify(base);
     }
-    json = JSON.stringify(obj);
   }
-  if (Buffer.byteLength(json, "utf8") > MAX_MCP_RESPONSE_BYTES - 512) {
-    return {
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify({
-            truncated: true,
-            note: "Result exceeded maximum MCP payload size (64 KB). Narrow your query or use smaller pagination limits.",
-          }),
-        },
-      ],
-    };
+  if (serializedEnvelopeBytes(json) > MCP_ENVELOPE_BUDGET) {
+    return mcpToolPayload(
+      JSON.stringify({
+        truncated: true,
+        note: "Result exceeded maximum MCP payload size (64 KB). Narrow your query or use smaller pagination limits.",
+      }),
+    );
   }
-  return { content: [{ type: "text", text: json }] };
+  return mcpToolPayload(json);
 }
 
 function parseTimestampFilter(v: string | number | undefined): number | null {
   if (v === undefined) return null;
-  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "number") return Number.isSafeInteger(v) ? v : null;
   const trimmed = v.trim();
-  if (!trimmed) return null;
-  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  if (!trimmed || trimmed.length > 64) return null;
+  if (/^\d{1,16}$/.test(trimmed)) {
+    const n = Number(trimmed);
+    return Number.isSafeInteger(n) ? n : null;
+  }
   const parsed = Date.parse(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
+  return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
 function ownedMeeting(userId: string, meetingId: string): MeetingRow | null {
@@ -295,12 +333,17 @@ function makeSnippet(text: string, queryLower: string): string {
   return (start > 0 ? "…" : "") + clean.slice(start, end) + (end < clean.length ? "…" : "");
 }
 
+const timestampInputSchema = z.union([
+  z.number().refine(Number.isSafeInteger, "Timestamp must be a safe integer."),
+  z.string().trim().min(1).max(64),
+]);
+
 const listMeetingsSchema = z.object({
   limit: z.number().int().min(1).max(50).default(20),
   offset: z.number().int().min(0).default(0),
   status: z.enum(["ready", "processing", "queued", "failed"]).optional(),
-  since: z.union([z.string(), z.number()]).optional(),
-  until: z.union([z.string(), z.number()]).optional(),
+  since: timestampInputSchema.optional(),
+  until: timestampInputSchema.optional(),
 });
 
 const searchMeetingsSchema = z.object({
@@ -353,7 +396,7 @@ function formatZodError(err: z.ZodError): string {
 
 async function runTool(name: string, rawArgs: unknown, ctx: McpContext) {
   const argsObj = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
-  const { user, token, origin } = ctx;
+  const { user, token, origin, signal } = ctx;
 
   switch (name) {
     case "list_meetings": {
@@ -425,11 +468,17 @@ async function runTool(name: string, rawArgs: unknown, ctx: McpContext) {
 
       const rows = db
         .query<MeetingRow, { u: string; q: string; limit: number }>(
-          `SELECT DISTINCT m.* FROM meetings m
-           LEFT JOIN segments s ON s.meeting_id = m.id
-           LEFT JOIN summaries sm ON sm.meeting_id = m.id AND sm.status = 'done'
+          `SELECT m.* FROM meetings m
            WHERE m.owner_id = $u
-             AND (m.title LIKE $q ESCAPE '\\' OR s.text LIKE $q ESCAPE '\\' OR sm.content LIKE $q ESCAPE '\\')
+             AND (
+               m.title LIKE $q ESCAPE '\\'
+               OR EXISTS (
+                 SELECT 1 FROM segments s WHERE s.meeting_id = m.id AND s.text LIKE $q ESCAPE '\\'
+               )
+               OR EXISTS (
+                 SELECT 1 FROM summaries sm WHERE sm.meeting_id = m.id AND sm.status = 'done' AND sm.content LIKE $q ESCAPE '\\'
+               )
+             )
            ORDER BY COALESCE(m.occurred_at, m.created_at) DESC
            LIMIT $limit`,
         )
@@ -604,9 +653,9 @@ async function runTool(name: string, rawArgs: unknown, ctx: McpContext) {
       const userNames = effectiveMeetingNames(user.meeting_name, opts.mySpeakerName);
       const actionItems = extractActionItems(summary.content, userNames);
       const imported = listImportedItems(user.id, summary.id);
-      const truncated = summary.content.length > MAX_SUMMARY_CONTENT_CHARS;
+      const truncated = Buffer.byteLength(summary.content, "utf8") > MAX_SUMMARY_CONTENT_BYTES;
       const content = truncated
-        ? summary.content.slice(0, MAX_SUMMARY_CONTENT_CHARS) + "\n\n…(truncated)"
+        ? truncateUtf8(summary.content, MAX_SUMMARY_CONTENT_BYTES) + "\n\n…(truncated)"
         : summary.content;
 
       return toolJson({
@@ -743,6 +792,8 @@ async function runTool(name: string, rawArgs: unknown, ctx: McpContext) {
           labels,
           origin,
           dueField,
+          signal,
+          batchTimeoutMs: 30_000,
         });
         return toolJson({
           dryRun: false,

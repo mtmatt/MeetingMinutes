@@ -1,5 +1,7 @@
 import { Hono, type Context } from "hono";
 import { compress } from "hono/compress";
+import { trustedOrigin } from "../auth/accounts";
+import { isAllowedOrigin, isLoopbackAddress, isLoopbackHost, peerAddress, requestedHost } from "../auth/middleware";
 import { config } from "../config";
 import {
   acquireConcurrency,
@@ -14,6 +16,7 @@ import {
 import {
   DEFAULT_PROTOCOL_VERSION,
   MAX_MCP_REQUEST_BYTES,
+  MAX_MCP_RESPONSE_BYTES,
   handleMcpRequest,
   negotiateProtocolVersion,
   operationCost,
@@ -21,6 +24,7 @@ import {
 } from "../services/mcpServer";
 import { mcpSettings } from "../services/mcpSettings";
 import { resolveMcpToken } from "../services/mcpTokens";
+import { rateLimitIpKey } from "../services/security";
 import type { AppEnv, McpTokenRow, UserRow } from "../types";
 import { readText } from "./validate";
 
@@ -32,20 +36,61 @@ mcpRoutes.use(async (c, next) => {
   if (!c.res.headers.has("Cache-Control")) c.res.headers.set("Cache-Control", "no-store");
 });
 
-function isAllowedMcpOrigin(c: Context<AppEnv>, origin: string): boolean {
-  if (config.publicUrl) {
-    try {
-      if (new URL(origin).origin === new URL(config.publicUrl).origin) return true;
-    } catch {
-      /* fall through */
-    }
+const MAX_RPC_ID_BYTES = 256;
+const MCP_BODY_TIMEOUT_MS = 10_000;
+
+function isValidRpcId(id: unknown): id is string | number | null | undefined {
+  if (id === undefined || id === null) return true;
+  if (typeof id === "number") return Number.isFinite(id);
+  if (typeof id === "string") return Buffer.byteLength(id, "utf8") <= MAX_RPC_ID_BYTES;
+  return false;
+}
+
+function isPlainRpcParams(params: unknown): params is Record<string, unknown> | undefined {
+  if (params === undefined) return true;
+  return typeof params === "object" && params !== null && !Array.isArray(params);
+}
+
+function chargeBadMcpRequest(
+  c: Context<AppEnv>,
+  userId: string,
+  settings: ReturnType<typeof mcpSettings>,
+  rpcId: string | number | null,
+  code: number,
+  message: string,
+): Response {
+  const minCheck = userMinuteWindow.check(userId, 1, settings.requestsPerMinute);
+  if (!minCheck.allowed) {
+    recordMcpUsage(userId, { requests: 0, costUnits: 0, bytesOut: 0, rateLimited: 1 });
+    c.set("errorCode", "mcp_rate_limited");
+    return jsonRpcError(
+      rpcId,
+      -32029,
+      `Per-minute MCP rate limit exceeded. Retry in ${minCheck.retryAfterSec}s.`,
+      429,
+      {
+        "Retry-After": String(minCheck.retryAfterSec),
+        "X-RateLimit-Limit": String(settings.requestsPerMinute),
+        "X-RateLimit-Remaining": "0",
+        "X-RateLimit-Reset": String(minCheck.resetAtSec),
+      },
+      { retryAfterSec: minCheck.retryAfterSec, scope: "user_rpm" },
+    );
   }
-  const host = c.req.header("host");
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
+  globalWindow.hit("global", 1);
+  userMinuteWindow.hit(userId, 1);
+  userHourWindow.hit(userId, 1);
+  const body = JSON.stringify({ jsonrpc: "2.0", id: rpcId, error: { code, message } });
+  recordMcpUsage(userId, {
+    requests: 1,
+    costUnits: 1,
+    bytesOut: Buffer.byteLength(body, "utf8"),
+    rateLimited: 0,
+  });
+  return new Response(body, {
+    status: 400,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
 }
 
 function jsonRpcError(
@@ -73,8 +118,16 @@ function authenticateMcp(
   c: Context<AppEnv>,
   settings: ReturnType<typeof mcpSettings>,
 ): { token: McpTokenRow; user: UserRow } | Response {
+  const peer = peerAddress(c);
+  if (peer && isLoopbackAddress(peer) && !config.publicUrl && config.allowedHosts.length === 0) {
+    const reqHost = requestedHost(c);
+    if (!reqHost || !isLoopbackHost(reqHost)) {
+      c.set("errorCode", "csrf");
+      return c.json({ error: "Untrusted Host header rejected.", code: "csrf" }, 403);
+    }
+  }
   const origin = c.req.header("origin");
-  if (origin && !isAllowedMcpOrigin(c, origin)) {
+  if (origin && !isAllowedOrigin(c, origin)) {
     c.set("errorCode", "csrf");
     return c.json({ error: "Cross-origin request rejected.", code: "csrf" }, 403);
   }
@@ -82,17 +135,17 @@ function authenticateMcp(
     return jsonRpcError(null, -32000, "MCP access is disabled by the site administrator.", 503);
   }
   const ip = c.get("clientIp");
-  const ipCheck = ipWindow.check(ip, 1, settings.ipRequestsPerMinute);
+  const ipKey = rateLimitIpKey(ip);
+  const ipCheck = ipWindow.check(ipKey, 1, settings.ipRequestsPerMinute);
   if (!ipCheck.allowed) {
-    c.set("mcpAuthBlocked", true);
-    c.set("errorCode", "mcp_auth_rate_limited");
+    c.set("errorCode", "mcp_rate_limited");
     return jsonRpcError(null, -32029, "Too many MCP requests from this IP address.", 429, {
       "Retry-After": String(ipCheck.retryAfterSec),
     });
   }
-  ipWindow.hit(ip, 1);
+  ipWindow.hit(ipKey, 1);
 
-  const authRetry = mcpAuthFailIpLimiter.check(ip);
+  const authRetry = mcpAuthFailIpLimiter.check(ipKey);
   if (authRetry > 0) {
     c.set("mcpAuthBlocked", true);
     c.set("errorCode", "mcp_auth_rate_limited");
@@ -105,7 +158,7 @@ function authenticateMcp(
   const rawToken = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   const resolved = rawToken ? resolveMcpToken(rawToken, ip) : null;
   if (!resolved) {
-    mcpAuthFailIpLimiter.hit(ip);
+    mcpAuthFailIpLimiter.hit(ipKey);
     c.set("errorCode", "unauthenticated");
     return c.json(
       { error: "Invalid or expired MCP token.", code: "unauthenticated" },
@@ -140,40 +193,12 @@ mcpRoutes.post("/", async (c) => {
   if (auth instanceof Response) return auth;
   const { user, token } = auth;
 
-  const text = await readText(c, MAX_MCP_REQUEST_BYTES);
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return jsonRpcError(null, -32700, "Parse error.", 400);
-  }
-  if (Array.isArray(raw)) {
-    return jsonRpcError(null, -32600, "Batch requests are not supported.", 400);
-  }
-  if (
-    !raw ||
-    typeof raw !== "object" ||
-    (raw as Record<string, unknown>).jsonrpc !== "2.0" ||
-    typeof (raw as Record<string, unknown>).method !== "string" ||
-    !(raw as Record<string, unknown>).method
-  ) {
-    const reqId =
-      raw && typeof raw === "object" && (typeof (raw as any).id === "string" || typeof (raw as any).id === "number")
-        ? (raw as any).id
-        : null;
-    return jsonRpcError(reqId, -32600, "Invalid JSON-RPC 2.0 request.", 400);
-  }
-
-  const rpc = raw as JsonRpcRequest;
-  const rpcId = rpc.id !== undefined ? rpc.id : null;
-  const weight = operationCost(rpc.method, rpc.params?.name);
-
   const slot = acquireConcurrency(user.id, settings.maxConcurrentPerUser, settings.globalMaxConcurrent);
   if (!slot.ok) {
     recordMcpUsage(user.id, { requests: 0, costUnits: 0, bytesOut: 0, rateLimited: 1 });
     c.set("errorCode", "mcp_rate_limited");
     return jsonRpcError(
-      rpcId,
+      null,
       -32029,
       "Too many concurrent MCP requests. Wait for an in-flight request to complete.",
       429,
@@ -187,6 +212,32 @@ mcpRoutes.post("/", async (c) => {
   }
 
   try {
+    const text = await readText(c, MAX_MCP_REQUEST_BYTES, MCP_BODY_TIMEOUT_MS);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      return chargeBadMcpRequest(c, user.id, settings, null, -32700, "Parse error.");
+    }
+    if (Array.isArray(raw)) {
+      return chargeBadMcpRequest(c, user.id, settings, null, -32600, "Batch requests are not supported.");
+    }
+    const rawObj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+    const reqId = rawObj && isValidRpcId(rawObj.id) && rawObj.id !== undefined ? rawObj.id : null;
+    if (
+      !rawObj ||
+      rawObj.jsonrpc !== "2.0" ||
+      typeof rawObj.method !== "string" ||
+      !rawObj.method ||
+      !isValidRpcId(rawObj.id) ||
+      !isPlainRpcParams(rawObj.params)
+    ) {
+      return chargeBadMcpRequest(c, user.id, settings, reqId, -32600, "Invalid JSON-RPC 2.0 request.");
+    }
+
+    const rpc = raw as JsonRpcRequest;
+    const rpcId = rpc.id !== undefined ? rpc.id : null;
+    const weight = operationCost(rpc.method, rpc.params?.name);
     const globalCheck = globalWindow.check("global", weight, settings.globalRequestsPerMinute);
     if (!globalCheck.allowed) {
       recordMcpUsage(user.id, { requests: 0, costUnits: 0, bytesOut: 0, rateLimited: 1 });
@@ -292,10 +343,19 @@ mcpRoutes.post("/", async (c) => {
     const response = await handleMcpRequest(rpc, {
       user,
       token,
-      origin: config.publicUrl || new URL(c.req.url).origin,
+      origin: trustedOrigin(c),
+      signal: c.req.raw.signal,
     });
-    const json = JSON.stringify(response);
-    const bytesOut = Buffer.byteLength(json, "utf8");
+    let json = JSON.stringify(response);
+    let bytesOut = Buffer.byteLength(json, "utf8");
+    if (bytesOut > MAX_MCP_RESPONSE_BYTES) {
+      json = JSON.stringify({
+        jsonrpc: "2.0",
+        id: rpcId,
+        error: { code: -32000, message: "MCP response exceeded maximum 64 KB payload size." },
+      });
+      bytesOut = Buffer.byteLength(json, "utf8");
+    }
     recordMcpUsage(user.id, { requests: 1, costUnits: weight, bytesOut, rateLimited: 0 });
 
     const protoVersion =

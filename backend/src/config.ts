@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, renameSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { normalizeGeminiBaseUrl } from "./services/summaryApis";
@@ -68,14 +68,49 @@ function absPath(p: string): string {
   return isAbsolute(p) ? p : resolve(REPO_ROOT, p);
 }
 
-function loadOrCreateSecret(path: string, envValue: string | undefined): string {
-  if (envValue) return envValue;
-  if (existsSync(path)) return readFileSync(path, "utf8").trim();
+function loadOrCreateSecret(path: string, envValue: string | undefined, minLength = 1): string {
+  if (envValue !== undefined && envValue !== "") {
+    const trimmed = envValue.trim();
+    if (trimmed.length < minLength) {
+      throw new Error(`Secret override for ${path} must be at least ${minLength} characters.`);
+    }
+    return trimmed;
+  }
+  if (existsSync(path)) {
+    const existing = readFileSync(path, "utf8").trim();
+    if (!existing || existing.length < minLength) {
+      throw new Error(`Secret file ${path} is empty or shorter than ${minLength} characters.`);
+    }
+    return existing;
+  }
   mkdirSync(dirname(path), { recursive: true });
   const secret = randomBytes(32).toString("base64url");
-  writeFileSync(path, secret + "\n", { mode: 0o600 });
-  chmodSync(path, 0o600);
+  const tmp = `${path}.tmp.${process.pid}.${Date.now()}`;
+  writeFileSync(tmp, secret + "\n", { mode: 0o600 });
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, path);
   return secret;
+}
+
+function parsePublicUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/[\s\u0000-\u001f]/.test(trimmed)) {
+    throw new Error("PUBLIC_URL must not contain whitespace or control characters.");
+  }
+  let u: URL;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    throw new Error(`PUBLIC_URL must be a valid http:// or https:// URL, got "${trimmed}"`);
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error(`PUBLIC_URL must use http:// or https://, got "${trimmed}"`);
+  }
+  if (u.username || u.password || u.search || u.hash || (u.pathname && u.pathname !== "/")) {
+    throw new Error(`PUBLIC_URL must be a plain origin without credentials, path, query, or fragment, got "${trimmed}"`);
+  }
+  return u.origin;
 }
 
 // Recordings, transcripts and the database are private: new files are readable
@@ -90,7 +125,7 @@ try {
   /* not ours to change (e.g. a mounted volume); left as configured */
 }
 
-const publicUrl = str("PUBLIC_URL", "").replace(/\/+$/, "");
+const publicUrl = parsePublicUrl(str("PUBLIC_URL", ""));
 
 /**
  * Built-in HTTPS for running without a reverse proxy. Both files or neither;
@@ -320,9 +355,9 @@ export const config = {
   sessionTtlDays: int("SESSION_TTL_DAYS", 30),
   maxUploadBytes: int("MAX_UPLOAD_MB", 4096) * 1024 * 1024,
   uploadChunkBytes: int("UPLOAD_CHUNK_MB", 32) * 1024 * 1024,
-  workerToken: loadOrCreateSecret(join(dataDir, "worker.token"), process.env.WORKER_TOKEN),
+  workerToken: loadOrCreateSecret(join(dataDir, "worker.token"), process.env.WORKER_TOKEN, 1),
   /** Server-side encryption key for per-user integration tokens (Todoist). Generated once if unset. */
-  secretKey: loadOrCreateSecret(join(dataDir, "secret.key"), process.env.SECRET_KEY),
+  secretKey: loadOrCreateSecret(join(dataDir, "secret.key"), process.env.SECRET_KEY, 32),
   jobStaleSeconds: int("JOB_STALE_SEC", 180),
   jobMaxAttempts: int("JOB_MAX_ATTEMPTS", 3),
   /**

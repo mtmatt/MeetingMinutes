@@ -23,6 +23,7 @@ import {
   validateUsername,
 } from "./auth/service";
 import { ensureSetupToken } from "./auth/setup";
+import { revokeAllUserMcpTokens } from "./services/mcpTokens";
 import { db } from "./db";
 import { exportAsrEval } from "./services/asrEval";
 import { existsSync, statSync } from "node:fs";
@@ -73,7 +74,8 @@ switch (cmd) {
     if (perr) fail(perr);
     await setPassword(user.id, password);
     deleteUserSessions(user.id);
-    console.log(`Password updated for "${username}"; existing sessions were signed out.`);
+    revokeAllUserMcpTokens(user.id);
+    console.log(`Password updated for "${username}"; existing sessions were signed out and MCP tokens were revoked.`);
     break;
   }
   case "list-users": {

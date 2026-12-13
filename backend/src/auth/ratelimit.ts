@@ -5,10 +5,13 @@
  */
 export class RateLimiter {
   private hits = new Map<string, { count: number; resetAt: number }>();
+  private lastSweepAt = 0;
 
   constructor(
     private readonly limit: number,
     private readonly windowMs: number,
+    private readonly maxKeys: number = 50_000,
+    private readonly sweepCooldownMs: number = 10_000,
   ) {}
 
   /** Returns seconds until retry is allowed, or 0 if the key is under the limit. */
@@ -22,20 +25,31 @@ export class RateLimiter {
   hit(key: string): void {
     const t = Date.now();
     const entry = this.hits.get(key);
+    this.hits.delete(key);
     if (!entry || entry.resetAt <= t) {
       this.hits.set(key, { count: 1, resetAt: t + this.windowMs });
     } else {
       entry.count++;
+      this.hits.set(key, entry);
     }
-    if (this.hits.size > 50_000) this.sweep();
+    if (this.hits.size > this.maxKeys) {
+      if (t - this.lastSweepAt >= this.sweepCooldownMs) {
+        this.sweep(t);
+        this.lastSweepAt = t;
+      }
+      while (this.hits.size > this.maxKeys) {
+        const oldest = this.hits.keys().next().value;
+        if (oldest === undefined) break;
+        this.hits.delete(oldest);
+      }
+    }
   }
 
   reset(key: string): void {
     this.hits.delete(key);
   }
 
-  private sweep() {
-    const t = Date.now();
+  private sweep(t = Date.now()) {
     for (const [k, v] of this.hits) if (v.resetAt <= t) this.hits.delete(k);
   }
 }

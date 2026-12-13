@@ -8,7 +8,7 @@ import type { AppEnv } from "../types";
 import { SESSION_COOKIE, resolveSession } from "./service";
 import { workerKeyForToken } from "../services/workerKeys";
 
-function peerAddress(c: Context): string | undefined {
+export function peerAddress(c: Context): string | undefined {
   try {
     return getConnInfo(c).remote.address ?? undefined;
   } catch {
@@ -72,10 +72,21 @@ export function clientIp(c: Context): string {
 
 const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1", "::1"]);
 
-function isLoopbackAddress(addr: string | undefined): boolean {
+export function isLoopbackAddress(addr: string | undefined): boolean {
   if (!addr) return false;
   const a = addr.toLowerCase();
   return a === "::1" || /^(::ffff:)?127(\.\d{1,3}){3}$/.test(a);
+}
+
+export function isLoopbackHost(host: string): boolean {
+  return LOOPBACK_NAMES.has(normalizeHost(host));
+}
+
+export function expectedHttps(c: Context): boolean {
+  if (config.cookieSecure) return true;
+  if (!fromTrustedProxy(c)) return false;
+  const proto = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  return proto === "https";
 }
 
 /**
@@ -83,7 +94,7 @@ function isLoopbackAddress(addr: string | undefined): boolean {
  * nginx example pass the visitor's Host through, and X-Forwarded-Host is not
  * set by them, so it would be whatever the client chose.
  */
-function requestedHost(c: Context): string | null {
+export function requestedHost(c: Context): string | null {
   const raw = c.req.header("host");
   if (!raw) return null;
   try {
@@ -135,14 +146,24 @@ export const csrfGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
-function isAllowedOrigin(c: Context, origin: string): boolean {
-  if (config.publicUrl && origin === config.publicUrl) return true;
-  const host = c.req.header("host");
+export function isAllowedOrigin(c: Context, origin: string): boolean {
+  let u: URL;
   try {
-    return new URL(origin).host === host;
+    u = new URL(origin);
   } catch {
     return false;
   }
+  if (config.publicUrl) {
+    try {
+      return u.origin === new URL(config.publicUrl).origin;
+    } catch {
+      return false;
+    }
+  }
+  const host = c.req.header("host")?.trim();
+  if (!host || u.host.toLowerCase() !== host.toLowerCase()) return false;
+  if (expectedHttps(c)) return u.protocol === "https:";
+  return u.protocol === "http:" || u.protocol === "https:";
 }
 
 export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {

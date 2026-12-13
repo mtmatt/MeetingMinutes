@@ -1,6 +1,6 @@
 import { config } from "../config";
 import { db, now } from "../db";
-import { decryptSecret, encryptSecret } from "../lib/crypto";
+import { decryptSecret, encryptSecret, isLegacySecretFormat } from "../lib/crypto";
 import { safeFetch } from "../lib/safeFetch";
 import { formatClock, sha256 } from "../lib/util";
 import type { MeetingRow, UserRow } from "../types";
@@ -93,7 +93,7 @@ export interface TodoistImportResult {
 async function todoistFetch<T>(
   path: string,
   token: string,
-  init: { method?: string; body?: unknown } = {},
+  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
   const allowLocal = config.isTest && !!testBaseUrl;
   const headers: Record<string, string> = {
@@ -105,6 +105,9 @@ async function todoistFetch<T>(
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(init.body);
   }
+  const signal = init.signal
+    ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)])
+    : AbortSignal.timeout(10_000);
   let res: Response;
   try {
     res = await safeFetch(
@@ -113,7 +116,7 @@ async function todoistFetch<T>(
         method: init.method ?? "GET",
         headers,
         body,
-        signal: AbortSignal.timeout(15_000),
+        signal,
       },
       { allowLoopback: allowLocal, allowPrivate: allowLocal },
     );
@@ -237,7 +240,11 @@ function parseGmtOffsetMinutes(tzInfo: unknown): number | null {
  * Fetch Todoist user plan & timezone metadata (`GET /user` on Unified API v1),
  * cached briefly per user/token to detect Paid (`is_premium`) deadline support.
  */
-export async function fetchTodoistUserProfile(token: string, cacheKey?: string): Promise<TodoistUserProfile> {
+export async function fetchTodoistUserProfile(
+  token: string,
+  cacheKey?: string,
+  signal?: AbortSignal,
+): Promise<TodoistUserProfile> {
   const clean = token.trim();
   const tokenHash = sha256(clean);
   const key = cacheKey ?? tokenHash;
@@ -248,7 +255,7 @@ export async function fetchTodoistUserProfile(token: string, cacheKey?: string):
   }
 
   try {
-    const data = await todoistFetch<Record<string, unknown>>("/user", clean);
+    const data = await todoistFetch<Record<string, unknown>>("/user", clean, { signal });
     const isPremium =
       Boolean(data?.is_premium) ||
       (typeof data?.premium_status === "string" && data.premium_status !== "" && data.premium_status !== "not_premium");
@@ -264,7 +271,31 @@ export async function fetchTodoistUserProfile(token: string, cacheKey?: string):
   }
 }
 
-/** Verify, encrypt, and save a user's Todoist personal API token. */
+function todoistTokenAad(userId: string): string {
+  return `mm:todoist_token:${userId}`;
+}
+
+/** Validate that a Todoist task link uses https:// on a *.todoist.com host (rejecting javascript:/phishing links). */
+export function sanitizeTodoistUrl(rawUrl: unknown, rawTaskId?: string): string | null {
+  if (typeof rawUrl === "string" && rawUrl.trim()) {
+    try {
+      const u = new URL(rawUrl.trim());
+      const host = u.hostname.toLowerCase();
+      if (u.protocol === "https:" && (host === "todoist.com" || host.endsWith(".todoist.com"))) {
+        return u.toString();
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  if (typeof rawTaskId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(rawTaskId)) {
+    return `https://app.todoist.com/app/task/${encodeURIComponent(rawTaskId)}`;
+  }
+  return null;
+}
+
+/** Verify, encrypt with user-bound AAD, and save a user's Todoist personal API token. */
 export async function saveTodoistToken(
   userId: string,
   token: string,
@@ -276,7 +307,7 @@ export async function saveTodoistToken(
     verifyAndFetchProjects(clean),
     fetchTodoistUserProfile(clean, userId),
   ]);
-  const enc = encryptSecret(clean);
+  const enc = encryptSecret(clean, todoistTokenAad(userId));
   if (projectId !== undefined) {
     const pid = projectId?.trim() || null;
     db.query("UPDATE users SET todoist_token_enc = $enc, todoist_project_id = $pid, updated_at = $t WHERE id = $id").run({
@@ -318,8 +349,17 @@ function decryptUserToken(user: UserRow): string {
   if (!user.todoist_token_enc) {
     throw new TodoistError(400, "todoist_not_connected", "Connect your Todoist API token in Settings first.");
   }
+  const encoded = user.todoist_token_enc;
+  const aad = todoistTokenAad(user.id);
   try {
-    return decryptSecret(user.todoist_token_enc);
+    const token = decryptSecret(encoded, aad);
+    if (isLegacySecretFormat(encoded)) {
+      const upgraded = encryptSecret(token, aad);
+      db.query(
+        "UPDATE users SET todoist_token_enc = $enc, updated_at = $t WHERE id = $id AND todoist_token_enc = $prev",
+      ).run({ id: user.id, enc: upgraded, prev: encoded, t: now() });
+    }
+    return token;
   } catch {
     throw new TodoistError(
       400,
@@ -450,7 +490,8 @@ const EN_DOW: Record<string, number> = {
  * from natural-language English or Traditional Chinese due phrases relative to `refMs` in `offsetMin`.
  */
 export function resolveDueDate(due: string, refMs: number = now(), offsetMin: number = 480): ResolvedDue | null {
-  let text = due.normalize("NFKC").trim();
+  if (!due || due.length > 120) return null;
+  let text = due.normalize("NFKC").replace(/\s+/g, " ").trim();
   if (!text) return null;
 
   let time: string | null = null;
@@ -490,7 +531,7 @@ export function resolveDueDate(due: string, refMs: number = now(), offsetMin: nu
   // 3) Extract Chinese clock (e.g. "下午三點半", "晚上 8 點", "14點30分")
   if (!time) {
     const cnClock = text.match(
-      /(上午|早上|清晨|凌晨|中午|下午|傍晚|晚上|今晚)?\s*([0-9零〇一二兩三四五六七八九十]+)\s*[點時](?:\s*(半)|(?:\s*([0-9零〇一二三四五六七八九十]+)\s*分?))?/,
+      /(上午|早上|清晨|凌晨|中午|下午|傍晚|晚上|今晚)?([0-9零〇一二兩三四五六七八九十]{1,4})\s*[點時](?:\s*(半)|(?:\s*([0-9零〇一二三四五六七八九十]{1,4})\s*分?))?/,
     );
     if (cnClock) {
       let h = parseSmallNumber(cnClock[2]!);
@@ -535,7 +576,7 @@ export function resolveDueDate(due: string, refMs: number = now(), offsetMin: nu
   for (let pass = 0; pass < 3; pass++) {
     const next = text
       .replace(/^(?:by|before|until|on|due(?:\s+on)?|at|於|在|最遲於|最晚於)\s+/i, "")
-      .replace(/\s*(?:前完成|以前|之前|為止|前|左右|到期的?)$/i, "")
+      .replace(/(?:前完成|以前|之前|為止|前|左右|到期的?)$/i, "")
       .replace(/\s+/g, " ")
       .trim();
     if (next === text) break;
@@ -671,7 +712,7 @@ export function resolveDuePayload(
   opts: { mode?: "date" | "deadline" | "both"; offsetMin?: number } = {},
 ): TodoistDuePayload {
   const trimmed = due.trim();
-  if (!trimmed) return {};
+  if (!trimmed || trimmed.length > 120) return {};
   const mode = opts.mode ?? "date";
   const offsetMin = opts.offsetMin ?? 480;
 
@@ -707,12 +748,14 @@ export function listImportedItems(userId: string, summaryId: string): Map<string
   for (const r of rows) {
     map.set(r.item_hash, {
       taskId: r.todoist_task_id,
-      url: r.todoist_url,
+      url: sanitizeTodoistUrl(r.todoist_url),
       importedAt: r.imported_at,
     });
   }
   return map;
 }
+
+const inFlightTodoistExports = new Set<string>();
 
 function fallbackItemHash(owner: string | null | undefined, task: string): string {
   const o = owner ? normalizeMatchName(owner) : "";
@@ -722,148 +765,187 @@ function fallbackItemHash(owner: string | null | undefined, task: string): strin
 
 /**
  * Create Todoist tasks for selected action items from a summary, recording successful
- * imports in `todoist_imports` and gracefully falling back if `due_string` cannot be parsed.
+ * imports in `todoist_imports` and gracefully falling back if `deadline_date` or `due_string` fails.
  */
 export async function importActionItemsToTodoist(
   user: UserRow,
   meeting: MeetingRow,
   summaryId: string,
   items: TodoistImportInput[],
-  opts: { projectId?: string | null; labels?: string[]; origin?: string | null; dueField?: TodoistDueField } = {},
+  opts: {
+    projectId?: string | null;
+    labels?: string[];
+    origin?: string | null;
+    dueField?: TodoistDueField;
+    signal?: AbortSignal;
+    batchTimeoutMs?: number;
+  } = {},
 ): Promise<TodoistImportResult> {
   if (items.length > 50) {
     throw new TodoistError(400, "todoist_bad_request", "At most 50 tasks can be imported at once.");
   }
-  const token = decryptUserToken(user);
-  const profile = await fetchTodoistUserProfile(token, user.id);
-  const offsetMin = profile.gmtOffsetMin ?? 480;
-  const requestedMode = opts.dueField ?? "auto";
-  const effectiveMode: "date" | "deadline" | "both" =
-    requestedMode === "date"
-      ? "date"
-      : requestedMode === "deadline"
-        ? profile.isPremium
-          ? "deadline"
-          : "date"
-        : requestedMode === "both"
-          ? profile.isPremium
-            ? "both"
-            : "date"
-          : profile.isPremium
-            ? "deadline"
-            : "date";
-
-  const baseUrl = (config.publicUrl || opts.origin || "").replace(/\/+$/, "");
-  const projectId = opts.projectId !== undefined ? opts.projectId?.trim() || null : user.todoist_project_id;
-  const labels = (opts.labels ?? []).map((l) => l.trim()).filter(Boolean).slice(0, 10);
-  const refMs = meeting.occurred_at ?? meeting.created_at;
-
-  const created: TodoistCreatedTask[] = [];
-  const failed: TodoistFailedTask[] = [];
-  let fatalError: string | undefined;
-
-  const insertImport = db.query(
-    `INSERT OR REPLACE INTO todoist_imports
-       (user_id, meeting_id, summary_id, item_hash, todoist_task_id, todoist_url, task_content, imported_at)
-     VALUES ($u, $m, $s, $h, $tid, $url, $content, $t)`,
+  if (inFlightTodoistExports.has(user.id)) {
+    throw new TodoistError(
+      429,
+      "todoist_rate_limited",
+      "Another Todoist export is already in progress. Please wait a moment.",
+    );
+  }
+  inFlightTodoistExports.add(user.id);
+  const batchController = new AbortController();
+  const batchTimer = setTimeout(
+    () => batchController.abort(new Error("Todoist export timed out.")),
+    Math.max(5_000, opts.batchTimeoutMs ?? 45_000),
   );
+  const reqSignal = opts.signal ? AbortSignal.any([opts.signal, batchController.signal]) : batchController.signal;
 
-  for (const item of items) {
-    const content = item.task.trim().slice(0, 500);
-    if (!content) continue;
-    const hash = item.hash?.trim() || fallbackItemHash(item.owner, content);
+  try {
+    const token = decryptUserToken(user);
+    const profile = await fetchTodoistUserProfile(token, user.id, reqSignal);
+    const offsetMin = profile.gmtOffsetMin ?? 480;
+    const requestedMode = opts.dueField ?? "auto";
+    let effectiveMode: "date" | "deadline" | "both" =
+      requestedMode === "date"
+        ? "date"
+        : requestedMode === "deadline"
+          ? profile.isPremium
+            ? "deadline"
+            : "date"
+          : requestedMode === "both"
+            ? profile.isPremium
+              ? "both"
+              : "date"
+            : profile.isPremium
+              ? "deadline"
+              : "date";
 
-    const descLines: string[] = [`Meeting: ${meeting.title}`];
-    if (item.owner?.trim()) descLines.push(`Owner: ${item.owner.trim()}`);
-    if (item.timestampSec != null && Number.isFinite(item.timestampSec) && item.timestampSec >= 0) {
-      const ts = formatClock(item.timestampSec);
-      const link = baseUrl ? `${baseUrl}/m/${encodeURIComponent(meeting.id)}?t=${Math.floor(item.timestampSec)}` : null;
-      descLines.push(link ? `Timestamp: [${ts}](${link})` : `Timestamp: [${ts}]`);
-    } else if (baseUrl) {
-      descLines.push(`Link: ${baseUrl}/m/${encodeURIComponent(meeting.id)}`);
-    }
-    if (item.notes?.trim()) descLines.push(`Notes: ${item.notes.trim()}`);
+    const rawBase = config.publicUrl || (config.allowedHosts.length > 0 ? opts.origin ?? "" : "");
+    const baseUrl = rawBase.replace(/\/+$/, "");
+    const projectId = opts.projectId !== undefined ? opts.projectId?.trim() || null : user.todoist_project_id;
+    const labels = (opts.labels ?? []).map((l) => l.trim()).filter(Boolean).slice(0, 10);
+    const refMs = meeting.occurred_at ?? meeting.created_at;
 
-    const dueRaw = item.due?.trim() || null;
-    const resolvedDue = dueRaw ? resolveDueDate(dueRaw, refMs, offsetMin) : null;
-    const duePayload = dueRaw ? resolveDuePayload(dueRaw, refMs, { mode: effectiveMode, offsetMin }) : {};
-    const deadlineTimeNote =
-      effectiveMode === "deadline" && resolvedDue?.time && dueRaw ? `Due: ${dueRaw}` : undefined;
+    const created: TodoistCreatedTask[] = [];
+    const failed: TodoistFailedTask[] = [];
+    let fatalError: string | undefined;
 
-    const buildBody = (dueObj: TodoistDuePayload, extraNote?: string) => {
-      const lines = extraNote ? [...descLines, extraNote] : descLines;
-      const body: Record<string, unknown> = {
-        content,
-        description: lines.join("\n").slice(0, 4000),
+    const insertImport = db.query(
+      `INSERT OR REPLACE INTO todoist_imports
+         (user_id, meeting_id, summary_id, item_hash, todoist_task_id, todoist_url, task_content, imported_at)
+       VALUES ($u, $m, $s, $h, $tid, $url, $content, $t)`,
+    );
+
+    for (const item of items) {
+      if (reqSignal.aborted) {
+        fatalError = opts.signal?.aborted ? "Todoist export was canceled." : "Todoist export timed out.";
+        break;
+      }
+      const content = item.task.trim().slice(0, 500);
+      if (!content) continue;
+      const hash = item.hash?.trim() || fallbackItemHash(item.owner, content);
+
+      const descLines: string[] = [`Meeting: ${meeting.title}`];
+      if (item.owner?.trim()) descLines.push(`Owner: ${item.owner.trim()}`);
+      if (item.timestampSec != null && Number.isFinite(item.timestampSec) && item.timestampSec >= 0) {
+        const ts = formatClock(item.timestampSec);
+        const link = baseUrl ? `${baseUrl}/m/${encodeURIComponent(meeting.id)}?t=${Math.floor(item.timestampSec)}` : null;
+        descLines.push(link ? `Timestamp: [${ts}](${link})` : `Timestamp: [${ts}]`);
+      } else if (baseUrl) {
+        descLines.push(`Link: ${baseUrl}/m/${encodeURIComponent(meeting.id)}`);
+      }
+      if (item.notes?.trim()) descLines.push(`Notes: ${item.notes.trim()}`);
+
+      const dueRaw = item.due?.trim() || null;
+      const resolvedDue = dueRaw ? resolveDueDate(dueRaw, refMs, offsetMin) : null;
+      const duePayload = dueRaw ? resolveDuePayload(dueRaw, refMs, { mode: effectiveMode, offsetMin }) : {};
+      const deadlineTimeNote =
+        effectiveMode === "deadline" && resolvedDue?.time && dueRaw ? `Due: ${dueRaw}` : undefined;
+
+      const buildBody = (dueObj: TodoistDuePayload, extraNote?: string) => {
+        const lines = extraNote ? [...descLines, extraNote] : descLines;
+        const body: Record<string, unknown> = {
+          content,
+          description: lines.join("\n").slice(0, 4000),
+        };
+        if (projectId) body.project_id = projectId;
+        if (labels.length > 0) body.labels = labels;
+        Object.assign(body, dueObj);
+        return body;
       };
-      if (projectId) body.project_id = projectId;
-      if (labels.length > 0) body.labels = labels;
-      Object.assign(body, dueObj);
-      return body;
-    };
 
-    const createTask = (body: Record<string, unknown>) =>
-      todoistFetch<{ id?: string | number; url?: string | null }>("/tasks", token, {
-        method: "POST",
-        body,
-      });
+      const createTask = (body: Record<string, unknown>) =>
+        todoistFetch<{ id?: string | number; url?: string | null }>("/tasks", token, {
+          method: "POST",
+          body,
+          signal: reqSignal,
+        });
 
-    try {
-      let resp: { id?: string | number; url?: string | null };
       try {
-        resp = await createTask(buildBody(duePayload, deadlineTimeNote));
+        let resp: { id?: string | number; url?: string | null };
+        try {
+          resp = await createTask(buildBody(duePayload, deadlineTimeNote));
+        } catch (e) {
+          if (
+            e instanceof TodoistError &&
+            (e.code === "todoist_forbidden" || e.code === "todoist_bad_request") &&
+            duePayload.deadline_date &&
+            dueRaw
+          ) {
+            if (e.code === "todoist_forbidden") {
+              effectiveMode = "date";
+            }
+            profileCache.delete(user.id);
+            const datePayload = resolveDuePayload(dueRaw, refMs, { mode: "date", offsetMin });
+            try {
+              resp = await createTask(buildBody(datePayload));
+            } catch (e2) {
+              if (e2 instanceof TodoistError && e2.code === "todoist_bad_request" && datePayload.due_string) {
+                resp = await createTask(buildBody({}, `Due: ${dueRaw}`));
+              } else {
+                throw e2;
+              }
+            }
+          } else if (e instanceof TodoistError && e.code === "todoist_bad_request" && duePayload.due_string && dueRaw) {
+            // Todoist could not parse natural-language due_string: retry without due_string and preserve in description.
+            resp = await createTask(buildBody({}, `Due: ${dueRaw}`));
+          } else {
+            throw e;
+          }
+        }
+        const taskId = String(resp?.id ?? "");
+        const url = sanitizeTodoistUrl(resp?.url, taskId);
+        insertImport.run({
+          u: user.id,
+          m: meeting.id,
+          s: summaryId,
+          h: hash,
+          tid: taskId,
+          url,
+          content,
+          t: now(),
+        });
+        created.push({ hash, taskId, url, content });
       } catch (e) {
         if (
           e instanceof TodoistError &&
-          (e.code === "todoist_forbidden" || e.code === "todoist_bad_request") &&
-          duePayload.deadline_date &&
-          dueRaw
+          (e.code === "todoist_unauthorized" || e.code === "todoist_rate_limited" || e.code === "todoist_unreachable")
         ) {
-          profileCache.delete(user.id);
-          const datePayload = resolveDuePayload(dueRaw, refMs, { mode: "date", offsetMin });
-          try {
-            resp = await createTask(buildBody(datePayload));
-          } catch (e2) {
-            if (e2 instanceof TodoistError && e2.code === "todoist_bad_request" && datePayload.due_string) {
-              resp = await createTask(buildBody({}, `Due: ${dueRaw}`));
-            } else {
-              throw e2;
-            }
-          }
-        } else if (e instanceof TodoistError && e.code === "todoist_bad_request" && duePayload.due_string && dueRaw) {
-          // Todoist could not parse natural-language due_string: retry without due_string and preserve in description.
-          resp = await createTask(buildBody({}, `Due: ${dueRaw}`));
-        } else {
-          throw e;
+          if (created.length === 0 && failed.length === 0) throw e;
+          fatalError = e.message;
+          failed.push({ hash, content, error: e.message });
+          break;
         }
+        failed.push({
+          hash,
+          content,
+          error: e instanceof Error ? e.message : String(e),
+        });
       }
-      const taskId = String(resp?.id ?? "");
-      const url = typeof resp?.url === "string" ? resp.url : taskId ? `https://app.todoist.com/app/task/${taskId}` : null;
-      insertImport.run({
-        u: user.id,
-        m: meeting.id,
-        s: summaryId,
-        h: hash,
-        tid: taskId,
-        url,
-        content,
-        t: now(),
-      });
-      created.push({ hash, taskId, url, content });
-    } catch (e) {
-      if (e instanceof TodoistError && (e.code === "todoist_unauthorized" || e.code === "todoist_rate_limited")) {
-        if (created.length === 0 && failed.length === 0) throw e;
-        fatalError = e.message;
-        failed.push({ hash, content, error: e.message });
-        break;
-      }
-      failed.push({
-        hash,
-        content,
-        error: e instanceof Error ? e.message : String(e),
-      });
     }
-  }
 
-  return { created, failed, ...(fatalError ? { error: fatalError } : {}) };
+    return { created, failed, ...(fatalError ? { error: fatalError } : {}) };
+  } finally {
+    clearTimeout(batchTimer);
+    inFlightTodoistExports.delete(user.id);
+  }
 }

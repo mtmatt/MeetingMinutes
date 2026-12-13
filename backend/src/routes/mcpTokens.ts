@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { trustedOrigin } from "../auth/accounts";
 import { requireUser } from "../auth/middleware";
-import { config } from "../config";
 import { httpError } from "../lib/util";
 import { getUserMcpUsageToday } from "../services/mcpRateLimit";
 import { mcpSettings } from "../services/mcpSettings";
@@ -14,11 +14,11 @@ mcpTokenRoutes.use(requireUser);
 
 mcpTokenRoutes.get("/", (c) => {
   const user = c.get("user");
-  const base = config.publicUrl || new URL(c.req.url).origin;
+  const base = trustedOrigin(c);
   const limits = mcpSettings();
   return c.json({
     enabled: limits.enabled,
-    endpoint: `${base}/mcp`,
+    endpoint: base ? `${base}/mcp` : null,
     tokens: listMcpTokens(user.id),
     limits,
     usageToday: getUserMcpUsageToday(user.id),

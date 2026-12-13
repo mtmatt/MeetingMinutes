@@ -1,3 +1,4 @@
+import { awaitingVerification } from "../auth/accounts";
 import { findUserById } from "../auth/service";
 import { db, now } from "../db";
 import { httpError, newId, sha256 } from "../lib/util";
@@ -92,9 +93,17 @@ export function revokeMcpToken(userId: string, tokenId: string): boolean {
   return res.changes > 0;
 }
 
+/** Revoke every active MCP token owned by `userId` (used on password reset/change and account disable). */
+export function revokeAllUserMcpTokens(userId: string): number {
+  const res = db
+    .query("UPDATE mcp_tokens SET revoked_at = $t WHERE user_id = $u AND revoked_at IS NULL")
+    .run({ u: userId, t: now() });
+  return res.changes;
+}
+
 /**
  * Resolve a Bearer token sent to `/mcp`. Returns null if invalid, expired, revoked,
- * or belonging to a disabled account.
+ * awaiting verification, or belonging to a disabled account.
  */
 export function resolveMcpToken(token: string, ip: string): { token: McpTokenRow; user: UserRow } | null {
   if (!token.startsWith("mmm_") || token.length < 20) return null;
@@ -105,7 +114,7 @@ export function resolveMcpToken(token: string, ip: string): { token: McpTokenRow
   const t = now();
   if (row.expires_at != null && row.expires_at <= t) return null;
   const user = findUserById(row.user_id);
-  if (!user || user.disabled) return null;
+  if (!user || user.disabled || awaitingVerification(user)) return null;
   if (!row.last_used_at || t - row.last_used_at > TOUCH_EVERY_MS || row.last_ip !== ip) {
     db.query("UPDATE mcp_tokens SET last_used_at = $t, last_ip = $ip WHERE id = $id").run({
       id: row.id,

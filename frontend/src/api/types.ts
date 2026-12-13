@@ -1040,7 +1040,7 @@ export interface McpUsageToday {
 
 export interface McpTokensState {
   enabled: boolean;
-  endpoint: string;
+  endpoint: string | null;
   tokens: McpTokenInfo[];
   limits: McpLimits;
   usageToday: McpUsageToday;

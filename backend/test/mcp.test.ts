@@ -1,6 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { RateLimiter } from "../src/auth/ratelimit";
+import { config } from "../src/config";
 import { db } from "../src/db";
-import { acquireConcurrency, recordMcpUsage, resetMcpLimitersForTest } from "../src/services/mcpRateLimit";
+import { WeightedSlidingWindow, acquireConcurrency, mcpAuthFailIpLimiter, recordMcpUsage, resetMcpLimitersForTest } from "../src/services/mcpRateLimit";
+import { operationCost } from "../src/services/mcpServer";
+import { isBlocked, rateLimitIpKey } from "../src/services/security";
 import { setTodoistBaseUrlForTest } from "../src/services/todoist";
 import { Client, adminClient, app, memberClient, waitFor, worker } from "./helpers";
 
@@ -49,19 +53,23 @@ async function mcpCall(
   token: string,
   payload: unknown,
   headers: Record<string, string> = {},
+  url = "http://mm.test/mcp",
+  peerIp?: string,
 ): Promise<Response> {
-  return app.fetch(
-    new Request("http://mm.test/mcp", {
-      method: "POST",
-      headers: {
-        host: "mm.test",
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-        ...headers,
-      },
-      body: typeof payload === "string" ? payload : JSON.stringify(payload),
-    }),
-  );
+  const hostFromUrl = new URL(url).host;
+  const req = new Request(url, {
+    method: "POST",
+    headers: {
+      host: hostFromUrl,
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      ...headers,
+    },
+    body: typeof payload === "string" ? payload : JSON.stringify(payload),
+  });
+  return peerIp
+    ? app.fetch(req, { requestIP: () => ({ address: peerIp, family: "IPv4", port: 45678 }) })
+    : app.fetch(req);
 }
 
 async function seedMeeting(c: Client, title: string, segments: { start: number; end: number; speaker: string; text: string }[], summaryMd: string) {
@@ -501,5 +509,255 @@ describe("MCP traffic & rate limiting + admin controls", () => {
     expect((await mcpCall("mmm_definitely_wrong_token_123456", { jsonrpc: "2.0", id: 21, method: "ping" })).status).toBe(401);
     const authEvents = (await (await admin.get("/api/admin/security/events?kind=mcp_auth")).json()) as any;
     expect(authEvents.events.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("revokes MCP tokens on password change & admin disable and rejects unverified accounts", async () => {
+    const u1 = await memberClient("mcp-pw-user");
+    const tok1 = ((await (await u1.post("/api/me/mcp-tokens", { name: "pw", scope: "read" })).json()) as any).token;
+    expect((await mcpCall(tok1, { jsonrpc: "2.0", id: 1, method: "ping" })).status).toBe(200);
+
+    // Changing password revokes active MCP tokens
+    expect((await u1.post("/api/me/password", { current: "member password 123", next: "NewStrongPass456!" })).status).toBe(200);
+    expect((await mcpCall(tok1, { jsonrpc: "2.0", id: 2, method: "ping" })).status).toBe(401);
+
+    // Admin disabling a user revokes active MCP tokens
+    const u2 = await memberClient("mcp-disable-user");
+    const u2Row = db.query<{ id: string }, { u: string }>("SELECT id FROM users WHERE username = $u").get({ u: "mcp-disable-user" })!;
+    const tok2 = ((await (await u2.post("/api/me/mcp-tokens", { name: "dis", scope: "read" })).json()) as any).token;
+    expect((await mcpCall(tok2, { jsonrpc: "2.0", id: 3, method: "ping" })).status).toBe(200);
+
+    const admin = await adminClient();
+    expect((await admin.req("PATCH", `/api/admin/users/${u2Row.id}`, { json: { disabled: true } })).status).toBe(200);
+    expect((await mcpCall(tok2, { jsonrpc: "2.0", id: 4, method: "ping" })).status).toBe(401);
+
+    // Unverified prepaid account with email_verified_at NULL is rejected by resolveMcpToken
+    const u3 = await memberClient("mcp-unverified-user");
+    const u3Prev = db
+      .query<{ billing: string; email: string | null; email_verified_at: number | null }, { u: string }>(
+        "SELECT billing, email, email_verified_at FROM users WHERE username = $u",
+      )
+      .get({ u: "mcp-unverified-user" })!;
+    const tok3 = ((await (await u3.post("/api/me/mcp-tokens", { name: "unv", scope: "read" })).json()) as any).token;
+    expect((await mcpCall(tok3, { jsonrpc: "2.0", id: 5, method: "ping" })).status).toBe(200);
+    try {
+      db.query("UPDATE users SET billing = 'prepaid', email = $e, email_verified_at = NULL WHERE username = $u").run({
+        e: "unverified-mcp@example.com",
+        u: "mcp-unverified-user",
+      });
+      expect((await mcpCall(tok3, { jsonrpc: "2.0", id: 6, method: "ping" })).status).toBe(401);
+    } finally {
+      db.query("UPDATE users SET billing = $b, email = $e, email_verified_at = $v WHERE username = $u").run({
+        b: u3Prev.billing,
+        e: u3Prev.email,
+        v: u3Prev.email_verified_at,
+        u: "mcp-unverified-user",
+      });
+    }
+  });
+
+  test("enforces strict Origin/Host checks, non-standard ports, DNS rebinding guard, and trusted /api/me/mcp-tokens endpoint", async () => {
+    const user = await memberClient("mcp-origin-user");
+    const tok = ((await (await user.post("/api/me/mcp-tokens", { name: "ori", scope: "read" })).json()) as any).token;
+
+    // 1) Empty PUBLIC_URL & ALLOWED_HOSTS -> /api/me/mcp-tokens returns endpoint: null regardless of Host
+    const noUrlRes = await user.req("GET", "/api/me/mcp-tokens", { headers: { host: "evil.example" } });
+    expect(noUrlRes.status).toBe(200);
+    expect(((await noUrlRes.json()) as any).endpoint).toBeNull();
+
+    // 2) Non-standard port works when PUBLIC_URL is unset
+    const portOk = await mcpCall(
+      tok,
+      { jsonrpc: "2.0", id: 1, method: "ping" },
+      { origin: "http://127.0.0.1:8787" },
+      "http://127.0.0.1:8787/mcp",
+    );
+    expect(portOk.status).toBe(200);
+
+    // 3) Loopback peer with spoofed non-loopback Host is rejected (DNS rebinding guard)
+    const rebindRes = await mcpCall(
+      tok,
+      { jsonrpc: "2.0", id: 2, method: "ping" },
+      { host: "attacker.example" },
+      "http://attacker.example/mcp",
+      "127.0.0.1",
+    );
+    expect(rebindRes.status).toBe(403);
+
+    // 4) Configured PUBLIC_URL rejects scheme downgrade and returns trusted endpoint
+    const prevPublicUrl = config.publicUrl;
+    try {
+      (config as any).publicUrl = "https://minutes.example.com";
+      const dowgrade = await mcpCall(
+        tok,
+        { jsonrpc: "2.0", id: 3, method: "ping" },
+        { origin: "http://minutes.example.com", host: "minutes.example.com" },
+        "https://minutes.example.com/mcp",
+      );
+      expect(dowgrade.status).toBe(403);
+
+      const exact = await mcpCall(
+        tok,
+        { jsonrpc: "2.0", id: 4, method: "ping" },
+        { origin: "https://minutes.example.com", host: "minutes.example.com" },
+        "https://minutes.example.com/mcp",
+      );
+      expect(exact.status).toBe(200);
+
+      const withUrlRes = await user.req("GET", "/api/me/mcp-tokens", { headers: { host: "evil.example" } });
+      expect(((await withUrlRes.json()) as any).endpoint).toBe("https://minutes.example.com/mcp");
+    } finally {
+      (config as any).publicUrl = prevPublicUrl;
+    }
+  });
+
+  test("validates JSON-RPC id/params, charges invalid 400s to RPM, caps 64 KB responses (CJK + double-escape), and prevents prototype cost bypass", async () => {
+    expect(operationCost("tools/call", "constructor")).toBe(1);
+    expect(operationCost("tools/call", "toString")).toBe(1);
+
+    const user = await memberClient("mcp-cap-user");
+    const tok = ((await (await user.post("/api/me/mcp-tokens", { name: "cap", scope: "read" })).json()) as any).token;
+
+    // 1) Oversized rpc.id (> 256 bytes) rejected without reflecting id; array params rejected
+    const hugeId = "x".repeat(400);
+    const badIdRes = await mcpCall(tok, { jsonrpc: "2.0", id: hugeId, method: "ping" });
+    expect(badIdRes.status).toBe(400);
+    const badIdBody = (await badIdRes.json()) as any;
+    expect(badIdBody.id).toBeNull();
+
+    const badParamsRes = await mcpCall(tok, { jsonrpc: "2.0", id: 9, method: "ping", params: [] });
+    expect(badParamsRes.status).toBe(400);
+    expect(((await badParamsRes.json()) as any).id).toBe(9);
+
+    // 2) Repeated invalid JSON-RPC 400s count toward RPM and trigger 429
+    const admin = await adminClient();
+    await admin.req("PUT", "/api/admin/mcp", {
+      json: {
+        enabled: true,
+        requestsPerMinute: 3,
+        requestsPerHour: 100,
+        requestsPerDay: 1000,
+        maxBytesPerDayMb: 20,
+        maxConcurrentPerUser: 4,
+        globalRequestsPerMinute: 100,
+        globalMaxConcurrent: 10,
+        ipRequestsPerMinute: 100,
+      },
+    });
+    resetMcpLimitersForTest();
+    expect((await mcpCall(tok, "{not json")).status).toBe(400);
+    expect((await mcpCall(tok, "{not json")).status).toBe(400);
+    expect((await mcpCall(tok, "{not json")).status).toBe(400);
+    expect((await mcpCall(tok, "{not json")).status).toBe(429);
+
+    // 3) Double JSON escaping & multibyte CJK summary stay <= 64 KB outer response
+    await admin.del("/api/admin/mcp");
+    resetMcpLimitersForTest();
+    const quoteHeavy = await seedMeeting(
+      user,
+      "Quote & CJK cap",
+      [{ start: 0, end: 5, speaker: "S1", text: "討論關鍵字 test" }],
+      '"'.repeat(45_000),
+    );
+    const cjkHeavy = await seedMeeting(
+      user,
+      "CJK cap",
+      [{ start: 0, end: 5, speaker: "S1", text: "中文摘要" }],
+      "會議記錄內容測試".repeat(15_000),
+    );
+    // Also seed a multi-segment + multi-summary meeting to exercise EXISTS search_meetings
+    const searchTarget = await seedMeeting(
+      user,
+      "Searchable EXISTS Meeting",
+      [
+        { start: 0, end: 3, speaker: "S1", text: "first segment mention needle" },
+        { start: 4, end: 7, speaker: "S1", text: "second segment mention needle" },
+      ],
+      "summary one needle",
+    );
+    db.query(
+      `INSERT INTO summaries (id, meeting_id, created_by, template_id, template_name, prompt, output_language, status, content, created_at, finished_at)
+       SELECT 'sum_extra_1', id, owner_id, 'builtin-minutes', 'Second', 'p', 'zh-TW', 'done', 'summary two needle', created_at + 1, created_at + 1
+       FROM meetings WHERE id = $m`,
+    ).run({ m: searchTarget.meetingId });
+
+    for (const meetingId of [quoteHeavy.meetingId, cjkHeavy.meetingId]) {
+      const res = await mcpCall(tok, {
+        jsonrpc: "2.0",
+        id: 10,
+        method: "tools/call",
+        params: { name: "get_summary", arguments: { meetingId } },
+      });
+      expect(res.status).toBe(200);
+      const rawText = await res.text();
+      expect(Buffer.byteLength(rawText, "utf8")).toBeLessThanOrEqual(65_536);
+      const parsed = JSON.parse(rawText);
+      const inner = JSON.parse(parsed.result.content[0].text);
+      expect(inner.truncated).toBe(true);
+    }
+
+    const searchRes = await mcpCall(tok, {
+      jsonrpc: "2.0",
+      id: 11,
+      method: "tools/call",
+      params: { name: "search_meetings", arguments: { query: "needle" } },
+    });
+    expect(searchRes.status).toBe(200);
+    const searchInner = JSON.parse(((await searchRes.json()) as any).result.content[0].text);
+    const hits = searchInner.meetings.filter((m: any) => m.id === searchTarget.meetingId);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].matches.length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("bounds rate-limiter map keys (LRU), normalizes IPv6 /64, and avoids false auto-blocks in securityWatch", async () => {
+    const rl = new RateLimiter(5, 60_000, 10, 10_000);
+    const win = new WeightedSlidingWindow(60_000, 10, 10_000);
+    for (let i = 0; i < 30; i++) {
+      rl.hit(`203.0.113.${i}`);
+      win.hit(`k-${i}`, 1);
+    }
+    expect(win.keyCount()).toBeLessThanOrEqual(10);
+    expect(rateLimitIpKey("2001:db8:1:2::1")).toBe(rateLimitIpKey("2001:db8:1:2::abcd"));
+
+    const user = await memberClient("mcp-secwatch-user");
+    const tok = ((await (await user.post("/api/me/mcp-tokens", { name: "sw", scope: "read" })).json()) as any).token;
+
+    // 1) Cross-origin CSRF 403s do NOT auto-block the IP
+    const csrfIp = "198.51.100.41";
+    for (let i = 0; i < 35; i++) {
+      const r = await mcpCall(tok, { jsonrpc: "2.0", id: i, method: "ping" }, { origin: "https://evil.example" }, "http://mm.test/mcp", csrfIp);
+      expect(r.status).toBe(403);
+    }
+    expect(isBlocked(csrfIp)).toBe(false);
+
+    // 2) ipWindow 429s do NOT auto-block the IP
+    const admin = await adminClient();
+    await admin.req("PUT", "/api/admin/mcp", {
+      json: {
+        enabled: true,
+        requestsPerMinute: 100,
+        requestsPerHour: 300,
+        requestsPerDay: 1000,
+        maxBytesPerDayMb: 20,
+        maxConcurrentPerUser: 4,
+        globalRequestsPerMinute: 200,
+        globalMaxConcurrent: 10,
+        ipRequestsPerMinute: 2,
+      },
+    });
+    const floodIp = "198.51.100.42";
+    for (let i = 0; i < 40; i++) {
+      await mcpCall(tok, { jsonrpc: "2.0", id: i, method: "ping" }, {}, "http://mm.test/mcp", floodIp);
+    }
+    expect(isBlocked(floodIp)).toBe(false);
+
+    // 3) 15 invalid MCP token calls do NOT ban IP before the 20-try auth-fail limiter
+    await admin.del("/api/admin/mcp");
+    mcpAuthFailIpLimiter.reset(rateLimitIpKey("198.51.100.43"));
+    const authIp = "198.51.100.43";
+    for (let i = 0; i < 15; i++) {
+      const r = await mcpCall("mmm_bad_token_for_secwatch_test", { jsonrpc: "2.0", id: i, method: "ping" }, {}, "http://mm.test/mcp", authIp);
+      expect(r.status).toBe(401);
+    }
+    expect(isBlocked(authIp)).toBe(false);
   });
 });

@@ -1,8 +1,10 @@
+import type { Context } from "hono";
 import { config } from "../config";
 import { db, now } from "../db";
 import { newId, sha256 } from "../lib/util";
 import { revokeResetLinks } from "./invites";
-import type { UserRow } from "../types";
+import { expectedHttps } from "./middleware";
+import type { AppEnv, UserRow } from "../types";
 import { findUserById } from "./service";
 
 /**
@@ -109,6 +111,11 @@ export function linkBase(requestUrl: string, httpsHint = false): string | null {
   const u = new URL(requestUrl);
   if (httpsHint && u.protocol === "http:") u.protocol = "https:";
   return u.origin;
+}
+
+/** Return the trusted site origin for outbound/UI links, or null when Host cannot be trusted. */
+export function trustedOrigin(c: Context<AppEnv>): string | null {
+  return linkBase(c.req.url, expectedHttps(c));
 }
 
 /** Whether links can be mailed at all (see linkBase). */

@@ -7,6 +7,7 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { config } from "../config";
+import { trustedOrigin } from "../auth/accounts";
 import { requireUser } from "../auth/middleware";
 import { RateLimiter } from "../auth/ratelimit";
 import { db, now } from "../db";
@@ -49,6 +50,7 @@ meetingRoutes.use(requireUser);
 
 const retranscribeLimiter = new RateLimiter(20, 60 * 60_000);
 const cancelActiveLimiter = new RateLimiter(15, 15 * 60_000);
+const actionItemsLimiter = new RateLimiter(60, 60_000);
 const todoistImportLimiter = new RateLimiter(20, 15 * 60_000);
 
 function checkActionLimit(limiter: RateLimiter, key: string, message: string) {
@@ -870,6 +872,7 @@ meetingRoutes.delete("/:id/summaries/:sid", (c) => {
 
 meetingRoutes.get("/:id/summaries/:sid/action-items", (c) => {
   const user = c.get("user");
+  checkActionLimit(actionItemsLimiter, user.id, "Too many action item requests. Try again shortly.");
   const m = owned(c, c.req.param("id"));
   const s = db
     .query<SummaryRow, { id: string; m: string }>("SELECT * FROM summaries WHERE id = $id AND meeting_id = $m")
@@ -947,8 +950,9 @@ meetingRoutes.post("/:id/summaries/:sid/todoist", async (c) => {
     const result = await importActionItemsToTodoist(user, m, s.id, input.items, {
       projectId: input.projectId,
       labels: input.labels,
-      origin: new URL(c.req.url).origin,
+      origin: trustedOrigin(c),
       dueField: input.dueField,
+      signal: c.req.raw.signal,
     });
     return c.json(result);
   } catch (e) {

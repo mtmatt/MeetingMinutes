@@ -13,8 +13,10 @@ export interface ParsedActionItem {
   matchesUser: boolean;
 }
 
+const MAX_ACTION_LINE_CHARS = 4_000;
+const MAX_CELL_CHARS = 1_000;
 const NAME_SPLIT_RE = /[,，、;\n]+/;
-const OWNER_SPLIT_RE = /\s*(?:[,，、/&＆]|\b(?:and|with)\b|[與和及])\s*/i;
+const OWNER_SPLIT_RE = /[,，、/&＆]|\b(?:and|with)\b|[與和及]/i;
 
 /** Normalize a name for comparison across half/full-width characters and letter casing. */
 export function normalizeMatchName(name: string): string {
@@ -65,14 +67,42 @@ export function effectiveMeetingNames(
   return override;
 }
 
+function stripMarkdownLinks(s: string): string {
+  if (!s.includes("[")) return s;
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const open = s.indexOf("[", i);
+    if (open < 0) {
+      out += s.slice(i);
+      break;
+    }
+    const closeBracket = s.indexOf("]", open + 1);
+    if (closeBracket <= open + 1 || s[closeBracket + 1] !== "(") {
+      out += s.slice(i, open + 1);
+      i = open + 1;
+      continue;
+    }
+    const closeParen = s.indexOf(")", closeBracket + 2);
+    if (closeParen < 0) {
+      out += s.slice(i, open + 1);
+      i = open + 1;
+      continue;
+    }
+    out += s.slice(i, open) + s.slice(open + 1, closeBracket);
+    i = closeParen + 1;
+  }
+  return out;
+}
+
 function stripInlineMarkdown(s: string): string {
-  return s
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\*\*(.+?)\*\*/g, "$1")
-    .replace(/__(.+?)__/g, "$1")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/(?<!\w)\*([^*]+)\*(?!\w)/g, "$1")
-    .replace(/^\*+|\*+$/g, "")
+  return stripMarkdownLinks(s)
+    .replace(/\*\*([^*\n]{1,300})\*\*/g, "$1")
+    .replace(/__([^_\n]{1,300})__/g, "$1")
+    .replace(/`([^`\n]{1,300})`/g, "$1")
+    .replace(/(?<!\w)\*([^*\n]{1,300})\*(?!\w)/g, "$1")
+    .replace(/^\*+/, "")
+    .replace(/\*+$/, "")
     .trim();
 }
 
@@ -93,8 +123,9 @@ export function ownerMatchesNames(owner: string | null, userNames: string[]): bo
   if (!cleaned || isPlaceholderOwner(cleaned)) return false;
   const targets = new Set(userNames.map(normalizeMatchName).filter(Boolean));
   if (targets.size === 0) return false;
-  if (targets.has(normalizeMatchName(cleaned))) return true;
-  for (const part of cleaned.split(OWNER_SPLIT_RE)) {
+  const collapsed = cleaned.replace(/\s+/g, " ");
+  if (targets.has(normalizeMatchName(collapsed))) return true;
+  for (const part of collapsed.split(OWNER_SPLIT_RE)) {
     const norm = normalizeMatchName(part);
     if (norm && targets.has(norm)) return true;
   }
@@ -165,8 +196,9 @@ const PLACEHOLDER_TASK_RE = /^(?:[-—–]+|none|none recorded\.?|n\/?a|no actio
 const NON_OWNER_PREFIX_RE =
   /^(?:note|notes|tip|outcome|result|status|priority|due|deadline|context|summary|warning|reminder|follow-?up|dependency|blocker|risk|important|備註|說明|結果|狀態|優先級|期限|截止|提醒|背景|問題|風險|相依|結論|重點)$/i;
 
-const TRAILING_DUE_RE = /\s*[（(]\s*(?:due|deadline|by|期限|截止|截止日期|截止時間|到期|到期日)\s*[:：]\s*([^()（）]+?)\s*[）)]\s*$/i;
-const TRAILING_OWNER_RE = /\s*[（(]\s*(?:owner|assignee|who|負責人|負責|執行人|承辦人)\s*[:：]\s*([^()（）]+?)\s*[）)]\s*$/i;
+const TAIL_TIMESTAMP_RE = /^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\](?:\(#t=\d+(?:\.\d+)?\))?$/;
+const TAIL_DUE_PAREN_RE = /^[（(]\s*(?:due|deadline|by|期限|截止|截止日期|截止時間|到期|到期日)\s*[:：]\s*([^()（）]{1,160}?)\s*[）)]$/i;
+const TAIL_OWNER_PAREN_RE = /^[（(]\s*(?:owner|assignee|who|負責人|負責|執行人|承辦人)\s*[:：]\s*([^()（）]{1,120}?)\s*[）)]$/i;
 
 function splitTableRow(line: string): string[] {
   const cells: string[] = [];
@@ -186,7 +218,7 @@ function splitTableRow(line: string): string[] {
   cells.push(current);
   if (cells.length > 0 && cells[0]!.trim() === "") cells.shift();
   if (cells.length > 0 && cells[cells.length - 1]!.trim() === "") cells.pop();
-  return cells.map((c) => c.trim());
+  return cells.map((c) => c.trim().slice(0, MAX_CELL_CHARS));
 }
 
 function isTableSeparator(line: string): boolean {
@@ -226,26 +258,38 @@ function extractTrailingDueAndOwner(raw: string): {
   due: string | null;
   owner: string | null;
 } {
-  let text = raw.trim();
+  let text = raw.replace(/[ \t]+/g, " ").trim();
   let due: string | null = null;
   let owner: string | null = null;
   for (let pass = 0; pass < 3; pass++) {
-    const tsAtEnd = text.match(/\s*(\[(?:(?:\d{1,2}):)?\d{1,2}:\d{2}\](?:\(#t=\d+(?:\.\d+)?\))?)\s*$/);
-    const tailTs = tsAtEnd ? tsAtEnd[1]! : "";
-    const withoutTailTs = tailTs ? text.slice(0, text.length - tsAtEnd![0].length).trimEnd() : text;
-
-    const dm = withoutTailTs.match(TRAILING_DUE_RE);
-    if (dm && due === null) {
-      due = cleanDue(dm[1]);
-      text = (withoutTailTs.slice(0, withoutTailTs.length - dm[0].length).trimEnd() + (tailTs ? " " + tailTs : "")).trim();
-      continue;
+    let tailTs = "";
+    let withoutTailTs = text;
+    if (text.endsWith("]") || /\(#t=\d{1,12}(?:\.\d{1,6})?\)$/.test(text.slice(-32))) {
+      const lb = text.lastIndexOf("[");
+      if (lb >= 0 && text.length - lb <= 40 && TAIL_TIMESTAMP_RE.test(text.slice(lb))) {
+        tailTs = text.slice(lb);
+        withoutTailTs = text.slice(0, lb).trimEnd();
+      }
     }
-    const om = withoutTailTs.match(TRAILING_OWNER_RE);
-    if (om && owner === null) {
-      const candidate = stripInlineMarkdown(om[1]!);
-      owner = isPlaceholderOwner(candidate) ? null : candidate;
-      text = (withoutTailTs.slice(0, withoutTailTs.length - om[0].length).trimEnd() + (tailTs ? " " + tailTs : "")).trim();
-      continue;
+
+    if (withoutTailTs.endsWith(")") || withoutTailTs.endsWith("）")) {
+      const lp = Math.max(withoutTailTs.lastIndexOf("("), withoutTailTs.lastIndexOf("（"));
+      if (lp >= 0 && withoutTailTs.length - lp <= 200) {
+        const tail = withoutTailTs.slice(lp);
+        const dm = tail.match(TAIL_DUE_PAREN_RE);
+        if (dm && due === null) {
+          due = cleanDue(dm[1]);
+          text = (withoutTailTs.slice(0, lp).trimEnd() + (tailTs ? " " + tailTs : "")).trim();
+          continue;
+        }
+        const om = tail.match(TAIL_OWNER_PAREN_RE);
+        if (om && owner === null) {
+          const candidate = stripInlineMarkdown(om[1]!);
+          owner = isPlaceholderOwner(candidate) ? null : candidate;
+          text = (withoutTailTs.slice(0, lp).trimEnd() + (tailTs ? " " + tailTs : "")).trim();
+          continue;
+        }
+      }
     }
     break;
   }
@@ -355,13 +399,14 @@ export function extractActionItems(markdown: string, userNames: string[] = []): 
   for (let i = 0; i < lines.length; i++) {
     if (consumedLines.has(i)) continue;
     const line = lines[i]!;
+    if (line.length > MAX_ACTION_LINE_CHARS) continue;
     const trimmed = line.trim();
 
     // Headings control section & owner context.
-    const hm = trimmed.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+    const hm = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (hm) {
       const level = hm[1]!.length;
-      const title = stripHeadingDecoration(hm[2]!);
+      const title = stripHeadingDecoration(hm[2]!.replace(/#+$/, "").trim());
       if (ACTION_HEADING_RE.test(title)) {
         inActionSection = true;
         actionSectionLevel = level;
@@ -390,7 +435,12 @@ export function extractActionItems(markdown: string, userNames: string[] = []): 
         consumedLines.add(i + 1);
         let r = i + 2;
         while (r < lines.length) {
-          const rowTrimmed = lines[r]!.trim();
+          const rowRaw = lines[r]!;
+          if (rowRaw.length > MAX_ACTION_LINE_CHARS) {
+            r++;
+            continue;
+          }
+          const rowTrimmed = rowRaw.trim();
           if (!rowTrimmed || !rowTrimmed.includes("|") || /^#{1,6}\s/.test(rowTrimmed)) break;
           consumedLines.add(r);
           const cells = splitTableRow(rowTrimmed);

@@ -13,8 +13,8 @@ export const TEXT_JSON_LIMIT_BYTES = 1024 * 1024;
  */
 export const SMALL_JSON_LIMIT_BYTES = 64 * 1024;
 
-/** The request body as bytes, refusing (413) as soon as it is known to be longer than `maxBytes`. */
-export async function readBytes(c: Context, maxBytes: number): Promise<Uint8Array> {
+/** The request body as bytes, refusing (413) as soon as it is known to be longer than `maxBytes`, or (408) if `timeoutMs` elapses. */
+export async function readBytes(c: Context, maxBytes: number, timeoutMs?: number): Promise<Uint8Array> {
   const tooLarge = () => httpError(413, "The request is too large.", "too_large");
   const declared = Number(c.req.header("content-length") ?? "");
   if (Number.isFinite(declared) && declared > maxBytes) tooLarge();
@@ -24,22 +24,58 @@ export async function readBytes(c: Context, maxBytes: number): Promise<Uint8Arra
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => {});
-      tooLarge();
+  const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : null;
+  try {
+    for (;;) {
+      let readRes: Awaited<ReturnType<typeof reader.read>>;
+      if (deadline !== null) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          await reader.cancel().catch(() => {});
+          httpError(408, "Request body timed out.", "timeout");
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          readRes = await Promise.race([
+            reader.read(),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("BODY_TIMEOUT")), remaining);
+            }),
+          ]);
+        } catch (err) {
+          if (err instanceof Error && err.message === "BODY_TIMEOUT") {
+            await reader.cancel().catch(() => {});
+            httpError(408, "Request body timed out.", "timeout");
+          }
+          throw err;
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+      } else {
+        readRes = await reader.read();
+      }
+      const { done, value } = readRes;
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        tooLarge();
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* already released */
+    }
   }
   return new Uint8Array(Buffer.concat(chunks));
 }
 
-/** The request body as text, refusing (413) as soon as it is known to be longer than `maxBytes`. */
-export async function readText(c: Context, maxBytes: number): Promise<string> {
-  return new TextDecoder().decode(await readBytes(c, maxBytes));
+/** The request body as text, refusing (413) as soon as it is known to be longer than `maxBytes`, or (408) on timeout. */
+export async function readText(c: Context, maxBytes: number, timeoutMs?: number): Promise<string> {
+  return new TextDecoder().decode(await readBytes(c, maxBytes, timeoutMs));
 }
 
 /**
