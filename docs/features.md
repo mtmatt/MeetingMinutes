@@ -110,6 +110,8 @@ To record Google Meet:
 
 With _No microphone_, the browser never asks for the microphone, and your own voice is not recorded, since the meeting tab does not play it back. You can still add the microphone during the recording.
 
+**Hearing the tab or not, while recording.** Chrome can keep a shared tab quiet on the computer that records it, but decides that when the tab is shared: `applyConstraints` afterwards reports success and changes nothing. So a tab shared with _Don't play this tab_ stays suppressed by the browser, and the switch on the recording page plays its captured sound from the Minutes page, or not. This goes to the system's default output, even if the meeting itself plays to another device. A tab that was shared playing normally is left to the browser; muting it opens the share dialog once more (the recording goes on), and from then on it switches at once.
+
 Wear headphones, so the meeting audio from your speakers is not picked up a second time by the microphone. Echo cancellation is on, but headphones are more reliable.
 
 A few limits to know about:
@@ -118,6 +120,12 @@ A few limits to know about:
 - **Firefox and Safari** cannot capture tab audio, so they only offer microphone recording.
 - **Recording continues in the background.** You can switch tabs, but if you close the Minutes tab, recording stops. What was already recorded is kept locally and can be restored.
 - **Tell participants** before you record.
+
+### Editing a recording before it is uploaded
+
+A recording made in the browser has an **Edit** button once it is stopped (or restored): choose parts on the waveform, by time or by playback position, and cut them. It all happens in the browser (`frontend/src/components/RecordingEditor.tsx`, `lib/audioCut.ts`), so what is cut never reaches the server, and the length that is checked and charged is the shortened one. The compressed packets are copied without those inside a cut ([Mediabunny](https://mediabunny.dev), loaded only for this): nothing is encoded again, a cut is exact to within about 0.03 s, and a 3-hour recording is cut in under a second, its waveform drawn in about 12 (on an Apple silicon Mac). Slides move with the sound. While recording, it is noted when each kept picture was on screen; one that was never up during a part that is kept is left out, and so is one that cannot be told (after a crash only the moment it was taken is known). An unfinished upload of an earlier version is deleted from the server before the cut one is sent (they are remembered with the recording); one that had in fact arrived is deleted if the person says so.
+
+The browser keeps the whole recording, and which parts were cut, until the upload succeeds: cuts can be taken back until then, and a recording restored after the page was closed is cut the same way. Uploaded files cannot be edited.
 
 ## Slides from videos and shared tabs
 

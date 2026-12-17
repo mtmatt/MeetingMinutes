@@ -14,7 +14,10 @@
  *
  * With "silent" on, the shared tab is muted on this computer while it is
  * recorded (Chrome's suppressLocalAudioPlayback): its sound still reaches the
- * recording, the speakers stay quiet, and every other tab keeps playing.
+ * recording, the speakers stay quiet, and every other tab keeps playing. The
+ * browser settles that when the tab is shared and it cannot be changed after
+ * (applyConstraints reports success and changes nothing), so to let the sound
+ * be heard again mid-recording this page plays the captured sound itself.
  *
  * Either source can drop out mid-recording (sharing stopped, headset
  * unplugged). The mix keeps running, so the recording continues with whatever
@@ -142,6 +145,16 @@ async function captureMic(deviceId?: string): Promise<MediaStream> {
   }
 }
 
+/**
+ * Whether the browser really keeps this shared tab quiet here. Only then may
+ * this page play it: a tab still playing by itself would be heard twice, and a
+ * shared window's sound could include this page's own.
+ */
+function keptQuiet(tab: MediaStream): boolean {
+  const audio = tab.getAudioTracks()[0]?.getSettings() as (MediaTrackSettings & { suppressLocalAudioPlayback?: boolean }) | undefined;
+  return !!audio?.suppressLocalAudioPlayback && tab.getVideoTracks()[0]?.getSettings().displaySurface === "browser";
+}
+
 export interface RecorderCallbacks {
   /** A chunk was durably written; `meta.durationMs` is the recorded time now safe on disk. */
   onSaved?: (meta: RecordingMeta) => void;
@@ -158,6 +171,14 @@ interface Input {
   stream: MediaStream;
   gain: GainNode;
   analyser: AnalyserNode;
+  /** A tab the browser keeps quiet here: plays its sound from this page when turned up. */
+  monitor?: GainNode;
+}
+
+/** Whether the shared tab plays on this computer. `needsShare`: changing that takes choosing the tab again. */
+export interface TabPlayback {
+  silent: boolean;
+  needsShare: boolean;
 }
 
 interface StartOptions extends RecorderCallbacks {
@@ -354,6 +375,7 @@ export class MeetingRecorder {
     const old = this.inputs[kind];
     if (old) {
       old.gain.disconnect();
+      old.monitor?.disconnect();
       old.stream.getTracks().forEach((t) => t.stop());
     }
     const audio = new MediaStream(stream.getAudioTracks());
@@ -364,7 +386,13 @@ export class MeetingRecorder {
     src.connect(gain);
     gain.connect(this.dest);
     src.connect(analyser);
-    this.inputs[kind] = { stream, gain, analyser };
+    let monitor: GainNode | undefined;
+    if (kind === "meeting" && keptQuiet(stream)) {
+      monitor = this.ctx.createGain();
+      monitor.gain.value = this.silentTab ? 0 : 1;
+      src.connect(monitor).connect(this.ctx.destination);
+    }
+    this.inputs[kind] = { stream, gain, analyser, monitor };
 
     const track = stream.getAudioTracks()[0]!;
     const label = kind === "mic" ? track.label : "";
@@ -379,9 +407,38 @@ export class MeetingRecorder {
     report(track.readyState === "ended" ? "ended" : track.muted ? "muted" : "live");
   }
 
+  /** Null while no tab is shared, or where the browser cannot keep a tab quiet. */
+  tabPlayback(): TabPlayback | null {
+    const tab = this.inputs.meeting;
+    if (!tab || !silentTabSupported()) return null;
+    return { silent: !!tab.monitor && this.silentTab, needsShare: !tab.monitor };
+  }
+
+  /**
+   * Play the shared tab on this computer, or not, while it goes on being
+   * recorded. A tab that was shared playing normally has to be shared once more
+   * before it can be kept quiet (opens the share dialog); from then on it
+   * switches at once, both ways.
+   */
+  async setSilentTab(silent: boolean): Promise<void> {
+    const tab = this.inputs.meeting;
+    if (!tab) return;
+    if (!tab.monitor) {
+      if (silent) await this.reconnectMeeting(true);
+      return;
+    }
+    this.silentTab = silent;
+    // A few hundredths of a second, so it does not click.
+    tab.monitor.gain.setTargetAtTime(silent ? 0 : 1, this.ctx.currentTime, 0.02);
+  }
+
   /** Pick a (new) meeting tab and add it to the running recording. */
-  async reconnectMeeting(): Promise<void> {
-    const tab = await captureTab(!!this.meta.slides, this.silentTab);
+  async reconnectMeeting(silent = this.silentTab): Promise<void> {
+    // Once a tab is kept quiet here, so is the next one, even while this page plays it: it can then still be switched.
+    const tab = await captureTab(!!this.meta.slides, silent || !!this.inputs.meeting?.monitor);
+    // Stopped while the share dialog was open: nothing would ever end this share.
+    if (this.recorder.state === "inactive") return tab.getTracks().forEach((t) => t.stop());
+    this.silentTab = silent;
     this.attach("meeting", tab);
     this.source = "meeting";
     if (this.meta.slides) this.watchSlides(tab);
@@ -389,6 +446,7 @@ export class MeetingRecorder {
 
   async reconnectMic(deviceId?: string): Promise<void> {
     const mic = await captureMic(deviceId);
+    if (this.recorder.state === "inactive") return mic.getTracks().forEach((t) => t.stop());
     this.attach("mic", mic);
   }
 
@@ -397,6 +455,7 @@ export class MeetingRecorder {
     const input = this.inputs[kind];
     if (!input) return;
     input.gain.disconnect();
+    input.monitor?.disconnect();
     input.stream.getTracks().forEach((t) => t.stop());
     delete this.inputs[kind];
   }
@@ -446,6 +505,10 @@ export class MeetingRecorder {
     this.release();
     this.meta = { ...this.meta, durationMs: this.accumulated, finished: true };
     await saveMeta(this.meta).catch((e) => this.cb.onSaveError?.(e));
+    // How long each was on screen is known now: a restored recording can then be cut with its slides.
+    for (const s of this.collector?.slides() ?? []) {
+      if (this.storedSlides.get(s.slot) === s.key) await saveSlide(this.meta.id, s).catch((e) => this.cb.onSaveError?.(e));
+    }
     // Cut to the slide and made compact, now that where it is on screen is known.
     const slides = this.collector ? await this.collector.finish() : [];
     return { meta: this.meta, blob: new Blob(this.chunks, { type: this.meta.mimeType.split(";")[0] }), slides };

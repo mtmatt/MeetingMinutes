@@ -8,6 +8,7 @@
  * and saved as a compact JPEG. Only these pictures are uploaded; the video
  * itself never needs to leave the computer for this.
  */
+import type { TimeRange } from "./cuts";
 import { ChangeDetector, SIG_H, SIG_N, SIG_W, repeatedSlides, type Region } from "./slideDetector";
 
 export type { Region } from "./slideDetector";
@@ -30,6 +31,11 @@ export interface CapturedSlide {
   blob: Blob;
   width: number;
   height: number;
+  /**
+   * When this very picture was on screen, from when it was taken (recordings made here). Cutting a
+   * recording keeps a slide only if some of this is kept. Missing on one stored by an older version.
+   */
+  seen?: TimeRange[];
 }
 
 type Source = HTMLVideoElement | VideoFrame | HTMLCanvasElement | ImageBitmap;
@@ -235,6 +241,8 @@ export class SlideCollector {
   private detector = new ChangeDetector();
   /** Kept pictures, by the detector's index. */
   private byIndex: CapturedSlide[] = [];
+  /** The slide the last frame showed: its time on screen goes on while the next shows it too. */
+  private lastShown: string | null = null;
   /** Slides the person removed: an update of one does not bring it back. */
   private removed = new Set<string>();
 
@@ -277,6 +285,7 @@ export class SlideCollector {
     if (!w || !h) return null;
     const { grey, chroma } = this.signer.sign(src);
     const decision = this.detector.feed(grey, at, chroma);
+    if (decision?.kind !== "new" && decision?.kind !== "update") this.markSeen(at);
     if (!decision) return null;
     if (decision.kind === "drop") {
       // Only passed through on the way back to an earlier slide.
@@ -288,7 +297,8 @@ export class SlideCollector {
     const pic = await encode(src as CanvasImageSource, w, h, null, HOLD_EDGE, HOLD_QUALITY);
     if (decision.kind === "new") {
       const key = newKey();
-      const slide: CapturedSlide = { key, slot: key, at: decision.at, ...pic };
+      const slide: CapturedSlide = { key, slot: key, at: decision.at, ...pic, seen: [{ start: at, end: at }] };
+      this.lastShown = key;
       this.byIndex.push(slide);
       this.onChange(this.slides());
       return slide;
@@ -296,10 +306,23 @@ export class SlideCollector {
     const old = this.byIndex[decision.index];
     if (!old || this.removed.has(old.slot)) return null;
     // Same slide, same time; a new key, so a version already uploaded is not mistaken for this one.
-    const slide: CapturedSlide = { ...old, ...pic, key: newKey() };
+    const slide: CapturedSlide = { ...old, ...pic, key: newKey(), seen: [{ start: at, end: at }] };
+    this.lastShown = slide.key;
     this.byIndex[decision.index] = slide;
     this.onChange(this.slides());
     return slide;
+  }
+
+  /** The slide kept before that is on screen at `at`, if any, was seen then. */
+  private markSeen(at: number) {
+    const index = this.detector.showing;
+    const slide = index === null ? undefined : this.byIndex[index];
+    if (slide?.seen) {
+      const last = slide.seen[slide.seen.length - 1];
+      if (last && this.lastShown === slide.key) last.end = at;
+      else slide.seen.push({ start: at, end: at });
+    }
+    this.lastShown = slide?.key ?? null;
   }
 
   dispose() {

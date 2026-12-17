@@ -132,6 +132,7 @@ function SourceRow({
   const icon = kind === "meeting" ? <MonitorSpeaker /> : <Mic />;
   const name = kind === "meeting" ? t("recorder.meterMeeting") : t("recorder.meterMic");
   const detail = kind === "meeting" ? t("recorder.meetingSourceLabel") : state?.label || t("recorder.micDefault");
+  const playback = kind === "meeting" && status !== "ended" ? rec.tabPlayback : null;
   const read = kind === "meeting" ? () => rec.levels().meeting : () => rec.levels().mic;
   return (
     <div className={`source-row ${status}`} id={`source-row-${kind}`}>
@@ -169,6 +170,22 @@ function SourceRow({
           )}
         </div>
       )}
+      {playback && (
+        <div className="source-row-sound">
+          <label className="switch">
+            <input type="checkbox" checked={playback.silent} disabled={waiting} onChange={(e) => void rec.setSilentTab(e.target.checked)} />
+            <span className="switch-track" />
+            <span className="switch-label">{t("recorder.silentTabNow")}</span>
+          </label>
+          {waiting ? (
+            <span className="rec-waiting-inline">
+              <Hourglass /> {t("recorder.awaitShareShort")}
+            </span>
+          ) : (
+            <span className="field-hint">{t(playback.silent ? "recorder.silentTabOn" : playback.needsShare ? "recorder.silentTabNeedsShare" : "recorder.silentTabOff")}</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -176,7 +193,7 @@ function SourceRow({
 /** Value of the "no microphone" choice in the microphone menu. */
 const NO_MIC = "none";
 
-export function Recorder({ rec, onRecorded }: { rec: RecordingController; onRecorded: (r: RecordedFile) => void }) {
+export function Recorder({ rec, onRecorded }: { rec: RecordingController; onRecorded: (r: RecordedFile) => Promise<void> }) {
   const { t, locale } = useI18n();
   const { user } = useAuth();
   const confirm = useConfirm();
@@ -208,7 +225,16 @@ export function Recorder({ rec, onRecorded }: { rec: RecordingController; onReco
     if (rec.phase === "recording") void refreshMics();
   }, [rec.phase, refreshMics]);
 
+  const [restoring, setRestoring] = useState(false);
   const restore = async (m: RecordingMeta) => {
+    setRestoring(true);
+    try {
+      await open(m);
+    } finally {
+      setRestoring(false);
+    }
+  };
+  const open = async (m: RecordingMeta) => {
     const blob = await loadRecording(m.id);
     if (!blob) {
       await deleteRecording(m.id);
@@ -217,7 +243,7 @@ export function Recorder({ rec, onRecorded }: { rec: RecordingController; onReco
     }
     // Stored as they were taken: cut to the slide and made compact, as a finished recording's are.
     const slides = await finishSlides(await loadSlides(m.id).catch(() => []), m.slideRegion ?? null);
-    onRecorded({ file: await fileForRecording(blob, m), recordingId: m.id, startedAt: m.startedAt, source: m.source, durationMs: m.durationMs, slides });
+    await onRecorded({ file: await fileForRecording(blob, m), recordingId: m.id, startedAt: m.startedAt, source: m.source, durationMs: m.durationMs, slides, cuts: m.cuts, uploads: m.uploads });
   };
 
   const dropPending = async (m: RecordingMeta) => {
@@ -319,13 +345,14 @@ export function Recorder({ rec, onRecorded }: { rec: RecordingController; onReco
               <div key={m.id} className="rec-recover-item">
                 <span>
                   {t("recorder.recoverItem", { when: dateTime(m.startedAt, locale), length: clock(m.durationMs / 1000) })}
+                  {!!m.cuts?.length && <span className="faint"> · {t("trim.edited")}</span>}
                   {!m.finished && <span className="faint"> · {t("recorder.interrupted")}</span>}
                 </span>
                 <span className="rec-recover-actions">
-                  <button type="button" className="btn btn-sm btn-ink" onClick={() => restore(m)}>
+                  <button type="button" className="btn btn-sm btn-ink" onClick={() => void restore(m)} disabled={restoring}>
                     {t("recorder.useRecording")}
                   </button>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => dropPending(m)}>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => dropPending(m)} disabled={restoring}>
                     {t("recorder.discard")}
                   </button>
                 </span>
@@ -420,7 +447,7 @@ export function Recorder({ rec, onRecorded }: { rec: RecordingController; onReco
           )}
 
           <div className="rec-start">
-            <button type="button" className="btn btn-primary btn-lg" onClick={() => void rec.start(source, micId && micId !== NO_MIC ? micId : undefined, !noMic, captureSlides, silentTab)} disabled={rec.phase === "starting"}>
+            <button type="button" className="btn btn-primary btn-lg" onClick={() => void rec.start(source, micId && micId !== NO_MIC ? micId : undefined, !noMic, captureSlides, silentTab)} disabled={rec.phase === "starting" || restoring}>
               {rec.phase === "starting" ? <span className="spinner" /> : <span className="rec-dot static" />}
               {rec.error ? t("recorder.tryAgain") : source === "meeting" ? t("recorder.startMeeting") : t("recorder.startMic")}
             </button>

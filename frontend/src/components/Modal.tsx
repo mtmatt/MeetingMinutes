@@ -58,6 +58,8 @@ interface ConfirmOptions {
   title: string;
   body?: ReactNode;
   confirmLabel?: string;
+  /** When not confirming is a choice of its own, not just going back. */
+  cancelLabel?: string;
   danger?: boolean;
 }
 
@@ -82,7 +84,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           footer={
             <>
               <button className="btn btn-ghost" onClick={() => close(false)}>
-                {t("common.cancel")}
+                {state.cancelLabel ?? t("common.cancel")}
               </button>
               <button className={`btn ${state.danger ? "btn-primary" : "btn-ink"}`} onClick={() => close(true)} autoFocus>
                 {state.confirmLabel ?? t("common.confirm")}

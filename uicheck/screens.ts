@@ -62,6 +62,41 @@ const menuItem = (key: string) => async (page: Page, v: Variant) => {
   await page.locator("[role=menu] .menu-item", { hasText: t(v, key) }).first().click();
 };
 
+/** Leave a three-second recording in this browser, as an interrupted one would be, and open it. */
+async function restoreRecording(page: Page) {
+  await page.evaluate(async () => {
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    const out = ctx.createMediaStreamDestination();
+    osc.connect(out);
+    osc.start();
+    const rec = new MediaRecorder(out.stream, { mimeType: "audio/webm;codecs=opus" });
+    const parts: Blob[] = [];
+    rec.ondataavailable = (e) => parts.push(e.data);
+    rec.start();
+    await new Promise((r) => setTimeout(r, 3000));
+    await new Promise((r) => {
+      rec.onstop = r;
+      rec.stop();
+    });
+    await ctx.close();
+    // The page has made the database by now (it looks for recordings to restore).
+    const db = await new Promise<IDBDatabase>((ok, fail) => {
+      const req = indexedDB.open("mm-recordings");
+      req.onsuccess = () => ok(req.result);
+      req.onerror = () => fail(req.error);
+    });
+    const tx = db.transaction(["meta", "chunks"], "readwrite");
+    tx.objectStore("meta").put({ id: "uicheck", startedAt: Date.UTC(2026, 10, 24, 6), mimeType: rec.mimeType, source: "mic", bytes: 1, durationMs: 3000, finished: true });
+    tx.objectStore("chunks").add({ rec: "uicheck", blob: new Blob(parts) });
+    await new Promise((r) => (tx.oncomplete = r));
+    db.close();
+  });
+  await page.reload();
+  await page.locator(".rec-recover .btn-ink").click();
+  await page.locator(".file-card").waitFor();
+}
+
 export const SCREENS: Screen[] = [
   // ------------------------------------------------------------- signed out
   { id: "landing", as: "anon", path: () => "/" },
@@ -100,6 +135,27 @@ export const SCREENS: Screen[] = [
     },
   },
   { id: "upload-record", as: "member", path: () => "/new", ready: ".mode-tabs", act: tab(1) },
+  {
+    id: "upload-edit",
+    as: "member",
+    path: () => "/new?mode=record",
+    ready: ".recorder",
+    act: async (page, v) => {
+      await restoreRecording(page);
+      await page.locator(".file-card-actions .btn", { hasText: t(v, "trim.open") }).click();
+      const [from, to] = [page.locator(".trim-time input").first(), page.locator(".trim-time input").last()];
+      const choose = async (a: string, b: string) => {
+        await from.fill(a);
+        await from.press("Enter");
+        await to.fill(b);
+        await to.press("Enter");
+      };
+      await choose("0", "0.8");
+      await page.locator(".trim-select > .btn").first().click();
+      await choose("1.5", "2.2");
+      await page.locator(".trim-note").waitFor({ state: "detached" });
+    },
+  },
   { id: "meeting", as: "member", path: (_, a) => `/m/${a.meetings.ready}`, ready: ".transcript" },
   {
     id: "meeting-summary",

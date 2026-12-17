@@ -1,9 +1,10 @@
 import fixWebmDuration from "fix-webm-duration";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TKey } from "../i18n";
-import { MeetingRecorder, RecorderError, extensionFor, type RecordSource, type SourceKind, type SourceState } from "./recorder";
+import { MeetingRecorder, RecorderError, extensionFor, type RecordSource, type SourceKind, type SourceState, type TabPlayback } from "./recorder";
 import { useAuth } from "./auth";
-import { deleteRecording, type RecordingMeta } from "./recordingStore";
+import { deleteRecording, type RecordingMeta, type RecordingUpload } from "./recordingStore";
+import type { TimeRange } from "./cuts";
 import type { CapturedSlide } from "./slides";
 
 /**
@@ -50,6 +51,10 @@ export interface RecordedFile {
   durationMs: number;
   /** Slides picked from the shared tab (empty when that was off). */
   slides: CapturedSlide[];
+  /** Parts the person cut out of it. A recording just restored still has them in `file`. */
+  cuts?: TimeRange[];
+  /** A restored recording's earlier uploads that were not seen to finish. */
+  uploads?: RecordingUpload[];
 }
 
 export const RECORDER_ERRORS: Record<RecorderError["code"], TKey> = {
@@ -105,6 +110,8 @@ export function useRecording() {
   const [awaiting, setAwaiting] = useState<SourceKind | null>(null);
   /** Slides picked from the shared tab so far (null: not picking slides). */
   const [slides, setSlides] = useState<CapturedSlide[] | null>(null);
+  /** Whether the shared tab plays on this computer (null: not something that can be chosen now). */
+  const [tabPlayback, setTabPlayback] = useState<TabPlayback | null>(null);
 
   const active = phase === "recording" || phase === "paused" || phase === "finishing" || phase === "starting";
 
@@ -148,10 +155,14 @@ export function useRecording() {
           setSaveFailed(false);
         },
         onSaveError: () => setSaveFailed(true),
-        onSourceChange: (kind, state) => setSources((s) => ({ ...s, [kind]: state })),
+        onSourceChange: (kind, state) => {
+          setSources((s) => ({ ...s, [kind]: state }));
+          setTabPlayback(rec.current?.tabPlayback() ?? null);
+        },
         onAwaitPermission: setAwaiting,
       });
       setAwaiting(null);
+      setTabPlayback(rec.current.tabPlayback());
       // Left out on purpose: shown as a choice ("not used"), not as a dropout.
       if (src === "meeting" && !withMic) setDropped(["mic"]);
       setElapsedMs(0);
@@ -234,6 +245,27 @@ export function useRecording() {
     }
   }, []);
 
+  /** Play the shared tab on this computer, or not, from now on. The recording is the same either way. */
+  const setSilentTab = useCallback(async (silent: boolean) => {
+    const r = rec.current;
+    if (!r) return;
+    setReconnectError(null);
+    if (silent && r.tabPlayback()?.needsShare) setAwaiting("meeting");
+    try {
+      await r.setSilentTab(silent);
+    } catch (e) {
+      // The tab shared so far is still being recorded: nothing was cancelled but the change.
+      const code = e instanceof RecorderError ? e.code : "failed";
+      if (code !== "share-cancelled") setReconnectError(code === "no-tab-audio" ? "recorder.silentTabNoAudio" : RECORDER_ERRORS[code]);
+    } finally {
+      // Not for a recording that ended (and perhaps another that began) while the dialog was open.
+      if (rec.current === r) {
+        setAwaiting(null);
+        setTabPlayback(r.tabPlayback());
+      }
+    }
+  }, []);
+
   /** Continue without a source that dropped out (e.g. only the microphone). */
   const dropSource = useCallback((kind: SourceKind) => {
     rec.current?.drop(kind);
@@ -283,6 +315,8 @@ export function useRecording() {
     levels,
     slides,
     removeSlide,
+    tabPlayback,
+    setSilentTab,
   };
 }
 
