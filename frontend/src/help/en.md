@@ -54,15 +54,29 @@ To record an online meeting:
 1. Join the meeting in another tab first, then come back here and press “{{recorder.startMeeting}}”.
 2. The browser opens its sharing window: choose the **tab** the meeting is in, tick “Also share tab audio”, and press “Share”. Without that tick the shared tab has no sound and the recording does not start.
 3. Once recording, the page shows two level meters (the meeting, and your microphone) that move when someone speaks. If they are moving, it is being recorded.
-4. When the meeting ends press “{{recorder.stop}}”, give it a title, and press “{{upload.submit}}”.
+4. When the meeting ends press “{{recorder.stop}}”, give it a title, and press “{{upload.submit}}”. To cut parts out first, see [Editing before you upload](#trim).
 
 A few things worth knowing:
 
 - **Recording an online meeting needs Chrome or Edge on a computer.** Other browsers, and phones, can only record the microphone.
 - **Wear headphones.** Otherwise the microphone records the speakers' sound a second time and the transcript repeats sentences.
+- **The tab's sound can be turned on and off while recording.** When you do not want to hear the meeting, turn on “{{recorder.silentTabNow}}” under the meeting's sound, and turn it off to listen again. The recording is the same either way. If the tab was playing when the recording started, the first time asks you to choose the tab again; after that it switches at once.
 - **Only sound is kept.** The browser asks you to “share a tab” so that its sound can be taken; the picture is not recorded (unless you turn on “{{slides.option}}”: see [Slides](#slides)).
 - **The recording is saved in this browser every 5 seconds.** If the tab is closed by mistake, the computer crashes or the connection drops, go back to “{{nav.addRecord}}”: the recording not yet uploaded is listed there, to restore and upload. It is deleted from the browser only once it has uploaded.
 - **Tell everyone in the meeting before you record.**
+
+### Editing before you upload {#trim}
+
+A recording made in the browser can have parts cut out before it is uploaded, such as the small talk before the meeting, or something that should not be on record. Press “{{trim.open}}” next to the recording:
+
+1. Drag across the waveform to choose the part to cut. You can also play to a moment and make it the start or the end, or type the times. Zoom in first when the recording is long.
+2. Press “{{trim.cut}}”. For the beginning and the end there are “{{trim.cutBefore}}” and “{{trim.cutAfter}}”.
+3. Press “{{trim.play}}” to listen: what is cut is skipped. To take a cut back, press “{{trim.restore}}” in the list below.
+4. Press “{{trim.apply}}”, then upload as usual.
+
+The editing is done in your browser and **what you cut is never uploaded**: the transcript, the summary and the hours used are of what is left. Slide pictures that were only on screen during a part you cut go with it. Until you upload, “{{trim.open}}” lets you restore it; once the upload succeeds the whole recording is deleted from the browser, and what was cut is gone. To keep it, press “{{upload.downloadRecording}}” before you edit.
+
+A file you chose yourself (not recorded here) cannot be edited before uploading for now.
 
 ### The summary {#upload-summary}
 

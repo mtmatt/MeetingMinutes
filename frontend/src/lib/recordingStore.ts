@@ -5,6 +5,7 @@
  * stays here until it is uploaded or explicitly discarded.
  */
 
+import type { TimeRange } from "./cuts";
 import type { CapturedSlide, Region } from "./slides";
 
 const DB_NAME = "mm-recordings";
@@ -27,6 +28,16 @@ export interface RecordingMeta {
   slides?: boolean;
   /** Where the slide is on the shared screen, as far as was known: restored slides are cut to it. */
   slideRegion?: Region;
+  /** Parts the person cut out. The stored sound stays whole; they are cut again when it is restored. */
+  cuts?: TimeRange[];
+  /** Meetings made for it on the server by uploads that were not seen to finish. */
+  uploads?: RecordingUpload[];
+}
+
+export interface RecordingUpload {
+  meetingId: string;
+  /** The parts that version left out. */
+  cuts: TimeRange[];
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -64,6 +75,18 @@ export async function saveMeta(meta: RecordingMeta): Promise<void> {
   const db = await open();
   const tx = db.transaction("meta", "readwrite");
   tx.objectStore("meta").put(meta);
+  await done(tx);
+}
+
+/** Remember something more of a finished recording: what was cut out of it, where it was sent. */
+export async function updateRecording(id: string, patch: Pick<RecordingMeta, "cuts" | "uploads">): Promise<void> {
+  const db = await open();
+  const tx = db.transaction("meta", "readwrite");
+  const store = tx.objectStore("meta");
+  const req = store.get(id);
+  req.onsuccess = () => {
+    if (req.result) store.put({ ...(req.result as RecordingMeta), ...patch });
+  };
   await done(tx);
 }
 

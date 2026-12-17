@@ -500,3 +500,16 @@ describe("cutting to the slide", () => {
     expect(d.contentRegion()).toBeNull();
   });
 });
+
+test("it says which kept slide is on screen, also when an earlier one comes back", () => {
+  const d = new ChangeDetector();
+  const shown: (number | null)[] = [];
+  for (let t = 0; t < 30; t++) {
+    const slide = t < 10 || t >= 20 ? SLIDES[0]! : SLIDES[1]!;
+    d.feed(frame({ slide }), t);
+    shown.push(d.showing);
+  }
+  expect([shown[9], shown[19], shown[29]]).toEqual([0, 1, 0]);
+  // While it is changing nothing is claimed, above all not the slide that is gone.
+  expect([shown[10], shown[20]]).toEqual([null, null]);
+});

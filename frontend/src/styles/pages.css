@@ -2116,7 +2116,8 @@
   grid-template-areas:
     "name status"
     ". meter"
-    ". hint";
+    ". hint"
+    ". sound";
   gap: 6px 14px;
   align-items: center;
   text-align: left;
@@ -2153,6 +2154,14 @@
 }
 .source-row .meter-hint {
   grid-area: hint;
+}
+/* Whether the shared tab plays on this computer, switched while recording. */
+.source-row-sound {
+  grid-area: sound;
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin-top: 4px;
 }
 .source-row-ended {
   grid-column: 2;
@@ -2284,7 +2293,8 @@
       "name"
       "status"
       "meter"
-      "hint";
+      "hint"
+      "sound";
   }
   .source-row-ended {
     grid-column: 1;
@@ -2296,6 +2306,125 @@
     width: 100%;
     justify-content: flex-end;
   }
+}
+
+/* Editing a recording before it is uploaded. */
+.trim {
+  flex-basis: 100%;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+  font-size: var(--step--1);
+}
+.trim p {
+  margin: 0;
+}
+.trim-hint,
+.trim-note {
+  color: var(--ink-2);
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+.trim-note.warn {
+  color: var(--warn);
+}
+.trim-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.trim-pos,
+.trim-cuts li > span {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+.trim-pos strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.trim-zoom {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+/* As wide as the zoom makes it; only the part in view is drawn, on a canvas that stays put. */
+.trim-wave {
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  cursor: text;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-x pan-y;
+}
+.trim-wave:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.trim-wave canvas {
+  position: sticky;
+  left: 0;
+  display: block;
+  height: 112px;
+}
+.trim-select {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.trim-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.trim-time label {
+  color: var(--ink-2);
+}
+.trim-time .input {
+  width: 11ch;
+  height: 36px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.trim-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.trim-cuts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+.trim-cuts li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.trim-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.trim-result {
+  flex: 1 1 auto;
+}
+.trim-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
 }
 
 /* Why the chosen file cannot be uploaded as-is, inside the file card. */

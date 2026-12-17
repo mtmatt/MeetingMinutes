@@ -1,12 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, AlertTriangle, AudioLines, ChevronRight, Coins, Download, FileAudio, FileVideo, LogIn, Mic, Minus, Pause, Play, Plus, RefreshCw, FolderOpen, Square, Upload as UploadIcon, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, AudioLines, ChevronRight, Coins, Download, FileAudio, FileVideo, LogIn, Mic, Minus, Pause, Play, Plus, RefreshCw, FolderOpen, Scissors, Square, Upload as UploadIcon, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { useBlocker, useNavigate, useSearchParams } from "react-router";
 import { ApiError, api, uploadFile } from "../api/client";
 import type { Preset, Script, SummaryRequest, TranscribeOptions } from "../api/types";
 import { PresetBar, usePresets } from "../components/Presets";
 import { DataFlowNote, SummaryComposer, defaultOutputLanguage, normalizeRequest, useTemplates } from "../components/SummaryComposer";
-import { useI18n, type TFn } from "../i18n";
+import { useI18n, type TFn, type TKey } from "../i18n";
 import { bytes, clock, fromLocalInput, monthDay, time, toLocalInput } from "../lib/format";
 import { Recorder, revealSource, sourceAlert, sourceScope } from "../components/Recorder";
 import { useRecordingAlerts } from "../components/recordingAlerts";
@@ -14,7 +14,9 @@ import { Stepper } from "../components/Stepper";
 import { useRecording, type RecordedFile, type RecordingController } from "../lib/useRecording";
 import { useConfirm } from "../components/Modal";
 import { useToast } from "../components/Toast";
-import { deleteRecording } from "../lib/recordingStore";
+import { deleteRecording, updateRecording, type RecordingUpload } from "../lib/recordingStore";
+import { RecordingEditor } from "../components/RecordingEditor";
+import { sameCuts, type TimeRange } from "../lib/cuts";
 import { takePendingFile } from "../lib/pendingFile";
 import { classifyUploadError, type UploadFailure } from "../lib/errors";
 import { useAuth } from "../lib/auth";
@@ -130,7 +132,17 @@ export function UploadPage() {
   const rec = useRecording();
   useRecordingAlerts(rec);
   const recordingBusy = rec.active;
-  const [recording, setRecording] = useState<{ id: string; durationMs: number } | null>(null);
+  /** The recording made here (`file` is what is uploaded of it), and the whole of it when parts were cut out. */
+  const [recording, setRecording] = useState<{ id: string; durationMs: number; whole: RecordedFile; cuts: TimeRange[] } | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [applyingCuts, setApplyingCuts] = useState(false);
+  /** Cuts chosen in the editor and not applied: uploading now would send what they leave out. */
+  const unsavedCuts = useRef(false);
+  /** Cuts for the editor to open with instead of those made: ones that could not be made again on restoring. */
+  const [draftCuts, setDraftCuts] = useState<TimeRange[] | null>(null);
+  const [cutsError, setCutsError] = useState<TKey | null>(null);
+  /** Counts what was chosen, so a slow cut does not replace what was chosen after it. */
+  const choice = useRef(0);
   const { data: templates } = useTemplates();
   const [dragging, setDragging] = useState(false);
   const [upload, setUpload] = useState<UploadProgress | null>(null);
@@ -141,6 +153,8 @@ export function UploadPage() {
   const abortRef = useRef<AbortController | null>(null);
   /** The meeting created for this file; a retry resumes it instead of starting over. */
   const target = useRef<{ meetingId: string; chunkSize: number; file: File } | null>(null);
+  /** Meetings made for this recording so far, in any version: they go before another is made. */
+  const uploads = useRef<RecordingUpload[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   // Slides: picked from a video file here, or from the shared tab while recording.
   const [captureSlides, setCaptureSlides] = useSlidesChoice();
@@ -165,6 +179,7 @@ export function UploadPage() {
     }
     setError(null);
     setFailure(null);
+    choice.current++;
     target.current = null;
     setFile(f);
     setRecording(null);
@@ -205,6 +220,11 @@ export function UploadPage() {
   // A failure belongs to the file it happened with.
   useEffect(() => {
     if (!file) setFailure(null);
+  }, [file]);
+
+  // The editor belongs to the recording it was opened on.
+  useEffect(() => {
+    if (!file) setEditing(false);
   }, [file]);
 
   // Object URL for listening to the file before uploading.
@@ -280,23 +300,50 @@ export function UploadPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [blocker.state]);
 
-  const onRecorded = useCallback(
-    (r: RecordedFile) => {
-      setError(null);
+  /** Take `whole`, less `cuts`, as what is to be uploaded. False when something else was chosen meanwhile. */
+  const takeRecording = useCallback(
+    async (whole: RecordedFile, cuts: TimeRange[]): Promise<boolean> => {
+      const turn = ++choice.current;
+      const r = cuts.length ? await (await import("../lib/audioCut")).cutRecording(whole, cuts) : whole;
+      if (turn !== choice.current) return false;
       target.current = null;
       // Known before sending anything: say so now rather than after a failed upload.
       setFailure(limit != null && r.file.size > limit ? { kind: "too-large", size: r.file.size, limit } : null);
-      setRecording({ id: r.recordingId, durationMs: r.durationMs });
+      setRecording({ id: whole.recordingId, durationMs: r.durationMs, whole, cuts });
       setRecordedSlides(r.slides);
-      setRemovedSlides(new Set());
       setFile(r.file);
+      return true;
+    },
+    [limit],
+  );
+
+  const onRecorded = useCallback(
+    async (r: RecordedFile) => {
+      setError(null);
+      setEditing(false);
+      setCutsError(null);
+      setDraftCuts(null);
+      uploads.current = r.uploads ?? [];
+      const { cuts = [], uploads: _uploads, ...whole } = r;
+      const turn = choice.current + 1;
+      try {
+        if (!(await takeRecording(whole, cuts))) return;
+      } catch {
+        if (choice.current !== turn) return;
+        // Open in the editor with the cuts as they were: nothing is uploaded until they are made or given up.
+        if (!(await takeRecording(whole, []))) return;
+        setDraftCuts(cuts);
+        setCutsError("trim.restoreFailed");
+        setEditing(true);
+      }
+      setRemovedSlides(new Set());
       if (!titleTouched) {
         const when = `${monthDay(r.startedAt, locale)} ${time(r.startedAt, locale)}`;
         setTitle(r.source === "meeting" ? t("recorder.defaultTitleMeeting", { when }) : t("recorder.defaultTitleMic", { when }));
       }
       setOccurredAt(toLocalInput(r.startedAt));
     },
-    [titleTouched, locale, t, limit],
+    [titleTouched, locale, t, takeRecording],
   );
 
   const options: TranscribeOptions = useMemo(
@@ -349,19 +396,80 @@ export function UploadPage() {
     if (d) applyPreset(d);
   }, [presets.data, applyPreset]);
 
+  const closeEditor = () => {
+    setEditing(false);
+    setDraftCuts(null);
+    setCutsError(null);
+  };
+
+  const applyCuts = async (cuts: TimeRange[]) => {
+    if (!recording) return;
+    setCutsError(null);
+    setApplyingCuts(true);
+    let remembered = true;
+    try {
+      // First: should the cutting fail, or this page close before the upload, the restored recording has these cuts.
+      await updateRecording(recording.id, { cuts }).catch(() => {
+        remembered = false;
+        toast.error(t("trim.notRemembered"));
+      });
+      if (await takeRecording(recording.whole, cuts)) closeEditor();
+    } catch {
+      // The editor stays open with the cuts as chosen, and nothing can be uploaded meanwhile.
+      setCutsError(remembered ? "trim.failed" : "trim.failedNotKept");
+    } finally {
+      setApplyingCuts(false);
+    }
+  };
+
+  /** Kept with the recording, so it is still known after this page was closed. */
+  const rememberUploads = (recordingId: string) => updateRecording(recordingId, { uploads: uploads.current }).catch(() => undefined);
+
+  /**
+   * Delete what earlier attempts at this recording left on the server, which may hold what was since
+   * cut out. Throws when that cannot be done now, so that nothing new is sent before it is.
+   */
+  const clearEarlierUploads = async () => {
+    if (!recording) return;
+    for (const u of uploads.current) {
+      try {
+        const { meeting } = await api.meeting(u.meetingId);
+        // One that did arrive (only the reply was lost) is a meeting like any other by now: the person decides.
+        const unfinished = meeting.status === "uploading";
+        if (unfinished || (!sameCuts(u.cuts, recording.cuts) && (await askToReplace(meeting.title)))) await api.deleteMeeting(u.meetingId);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+      }
+      uploads.current = uploads.current.filter((x) => x !== u);
+      await rememberUploads(recording.id);
+    }
+  };
+  const askToReplace = (title: string) =>
+    confirm({ title: t("trim.replaceTitle"), body: t("trim.replaceBody", { title }), confirmLabel: t("trim.replaceConfirm"), cancelLabel: t("trim.replaceKeep"), danger: true });
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!file) return setError(t("upload.needFile"));
+    if (applyingCuts || unsavedCuts.current) {
+      document.querySelector(".trim")?.scrollIntoView({ block: "center", behavior: "smooth" });
+      return setCutsError("trim.unsaved");
+    }
+    closeEditor();
     if (!title.trim()) return setError(t("upload.needTitle"));
     setError(null);
     setFailure(null);
     setAutoRetry(null);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    const stopIfCanceled = () => {
+      if (ctrl.signal.aborted) throw new ApiError(0, "Canceled.", "aborted");
+    };
     setUpload({ sent: 0, total: file.size, startedAt: performance.now(), finishing: false });
     try {
       // Resume the meeting created by an earlier attempt for the same file.
       if (!target.current || target.current.file !== file) {
+        await clearEarlierUploads();
+        stopIfCanceled();
         const { meeting, chunkSize } = await api.createMeeting({
           title: title.trim(),
           occurredAt: fromLocalInput(occurredAt),
@@ -372,6 +480,11 @@ export function UploadPage() {
           durationSec: mediaDuration != null && mediaDuration > 0 ? mediaDuration : null,
         });
         target.current = { meetingId: meeting.id, chunkSize, file };
+        if (recording) {
+          uploads.current = [...uploads.current, { meetingId: meeting.id, cuts: recording.cuts }];
+          await rememberUploads(recording.id);
+        }
+        stopIfCanceled();
         // The server took this as the person's choice for next time; so does this page's copy of the account.
         if (user && (user.exportSpeakers ?? true) !== exportSpeakers) setUser({ ...user, exportSpeakers });
       } else {
@@ -481,6 +594,8 @@ export function UploadPage() {
     if (f) accept(f);
   };
 
+  // What is being sent, or cut, is not changed meanwhile.
+  const busy = !!upload || applyingCuts;
   const isVideo = file ? VIDEO.includes(extOf(file.name)) : false;
 
   // One-line description of the current transcription settings, shown while collapsed.
@@ -557,21 +672,27 @@ export function UploadPage() {
                   {mediaDuration != null && <> · {clock(mediaDuration)}</>}
                   {" · "}
                   {recording ? t("upload.recordedFormat") : extOf(file.name).toUpperCase()}
+                  {!!recording?.cuts.length && <> · {t("trim.cutOut", { length: clock((recording.whole.durationMs - recording.durationMs) / 1000) })}</>}
                 </div>
                 <CreditsLine durationSec={mediaDuration} />
               </div>
               <div className="file-card-actions">
                 {recording ? (
                   <>
-                    <button type="button" className="btn btn-sm" onClick={saveRecording} title={t("upload.downloadRecordingHint")}>
+                    {!upload && !editing && (
+                      <button type="button" className="btn btn-sm" onClick={() => setEditing(true)}>
+                        <Scissors /> {t("trim.open")}
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-sm" onClick={saveRecording} disabled={applyingCuts} title={t("upload.downloadRecordingHint")}>
                       <Download /> {t("upload.downloadRecording")}
                     </button>
-                    <button type="button" className="btn btn-sm" onClick={() => setFile(null)}>
+                    <button type="button" className="btn btn-sm" onClick={() => setFile(null)} disabled={busy}>
                       {t("upload.recordAgain")}
                     </button>
                   </>
                 ) : (
-                  <button type="button" className="btn btn-sm" onClick={() => inputRef.current?.click()}>
+                  <button type="button" className="btn btn-sm" onClick={() => inputRef.current?.click()} disabled={busy}>
                     {t("upload.replace")}
                   </button>
                 )}
@@ -584,17 +705,39 @@ export function UploadPage() {
                     setFailure(null);
                     target.current = null;
                   }}
+                  disabled={busy}
                   aria-label={t("upload.removeFile")}
                   title={t("upload.removeFile")}
                 >
                   <X />
                 </button>
               </div>
-              <input ref={inputRef} type="file" accept={ACCEPT} className="visually-hidden" onChange={(e) => e.target.files?.[0] && accept(e.target.files[0])} />
+              <input ref={inputRef} type="file" accept={ACCEPT} className="visually-hidden" aria-label={t("upload.replace")} disabled={busy} onChange={(e) => e.target.files?.[0] && accept(e.target.files[0])} />
               {failure && failure.kind !== "retry" && (
                 <FailureDetail failure={failure} isRecording={!!recording} helpContact={helpContact} />
               )}
-              {previewUrl && (
+              {recording && editing && !upload && (
+                <RecordingEditor
+                  key={recording.id}
+                  file={recording.whole.file}
+                  durationSec={recording.whole.durationMs / 1000}
+                  applied={recording.cuts}
+                  draft={draftCuts}
+                  applying={applyingCuts}
+                  error={cutsError}
+                  onApply={(cuts) => void applyCuts(cuts)}
+                  onCancel={() => {
+                    // Given up: not to come back when the recording is restored.
+                    void updateRecording(recording.id, { cuts: recording.cuts }).catch(() => undefined);
+                    closeEditor();
+                  }}
+                  onDirty={(dirty) => {
+                    unsavedCuts.current = dirty;
+                    if (!dirty) setCutsError((e) => (e === "trim.unsaved" ? null : e));
+                  }}
+                />
+              )}
+              {previewUrl && !(recording && editing) && (
                 <div className="file-card-preview">
                   <span className="faint">{recording ? t("upload.previewRecording") : t("upload.preview")}</span>
                   <audio controls preload="metadata" src={previewUrl} />

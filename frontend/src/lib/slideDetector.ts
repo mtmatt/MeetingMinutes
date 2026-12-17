@@ -230,6 +230,8 @@ function heaviestGroup(weight: Uint16Array): Region | null {
 const areaOf = (r: Region) => Math.max(0, r.x1 - r.x0) * Math.max(0, r.y1 - r.y0);
 
 export class ChangeDetector {
+  /** The kept slide that the frame last looked at showed, as it was kept (null: something else, or not sure). */
+  showing: number | null = null;
   private kept: Pic[] = [];
   /** When each kept slide was first seen. */
   private keptAt: number[] = [];
@@ -407,6 +409,14 @@ export class ChangeDetector {
    * are about as bright.
    */
   feed(grey: Uint8Array, at: number, chroma?: Uint8Array): Decision {
+    const decision = this.decide(grey, at, chroma);
+    // A new slide, or its new picture, is what was just looked at.
+    if (decision?.kind === "new" || decision?.kind === "update") this.showing = this.current;
+    return decision;
+  }
+
+  private decide(grey: Uint8Array, at: number, chroma?: Uint8Array): Decision {
+    this.showing = null;
     this.lastChroma = chroma ?? null;
     // What keeps moving is learned first, so a camera's latest movement does not count as a change.
     const prev = this.prev;
@@ -435,7 +445,10 @@ export class ChangeDetector {
       return { kind: "new", at: this.shownAt };
     }
     const c = this.compare(this.kept[this.current]!, pic);
-    if (c.blocks < MIN_BLOCKS) return null;
+    if (c.blocks < MIN_BLOCKS) {
+      this.showing = this.current;
+      return null;
+    }
     if (!settled) return null;
     if (c.blocks >= NEW_MIN_BLOCKS && c.lost >= NEW_LOST && c.lostAll >= NEW_LOST_ALL) {
       const before = this.before[this.current];
@@ -456,7 +469,7 @@ export class ChangeDetector {
       for (let i = 0; i < this.kept.length; i++) {
         if (i === this.current) continue;
         if (this.sameSlide(this.kept[i]!, pic)) {
-          this.current = i;
+          this.current = this.showing = i;
           if (passing && i !== last) {
             // Flicked past and straight back: the slide in between is not kept.
             this.kept.pop();
