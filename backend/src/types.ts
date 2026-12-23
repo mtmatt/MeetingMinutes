@@ -272,6 +272,8 @@ export interface StudyGuideRow {
   model: string | null;
   usage: string | null;
   error: string | null;
+  hold: number | null;
+  charged: number | null;
   created_at: number;
   started_at: number | null;
   finished_at: number | null;

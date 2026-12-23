@@ -104,23 +104,31 @@ export async function exportHighlightVideo(
   if (typeof MediaRecorder === "undefined") throw new Error("This browser does not support video rendering.");
 
   onProgress?.(0.05);
+  const checkAbort = () => {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  };
+  checkAbort();
   const audioRes = await fetch(mediaUrl.audio(meeting.id), { credentials: "same-origin", signal });
   if (!audioRes.ok) throw new Error(`Could not load meeting audio (HTTP ${audioRes.status}).`);
   const audioArrayBuf = await audioRes.arrayBuffer();
+  checkAbort();
 
   const ctx = new AudioContext();
   try {
     const decoded = await ctx.decodeAudioData(audioArrayBuf.slice(0));
+    checkAbort();
     onProgress?.(0.2);
 
     // Preload unique slide images referenced by clips
     const slideImages = new Map<string, HTMLImageElement>();
     for (const c of clips) {
+      checkAbort();
       if (c.slideId && !slideImages.has(c.slideId)) {
         const img = await loadImage(slideUrl(meeting.id, c.slideId));
         if (img) slideImages.set(c.slideId, img);
       }
     }
+    checkAbort();
 
     // Build concatenated AudioBuffer with 0.25s silence gap between clips & 60ms fade edges
     const sr = decoded.sampleRate;
@@ -293,8 +301,10 @@ export async function exportHighlightVideo(
 
     try {
       const blob = await donePromise;
+      checkAbort();
       onProgress?.(1);
-      return { blob, ext: "webm" };
+      const ext = (recorder.mimeType || "").toLowerCase().includes("mp4") ? "mp4" : "webm";
+      return { blob, ext };
     } finally {
       window.clearInterval(timer);
       signal?.removeEventListener("abort", onAbort);

@@ -321,6 +321,7 @@ export function UploadPage() {
       setFailure(limit != null && r.file.size > limit ? { kind: "too-large", size: r.file.size, limit } : null);
       setRecording({ id: whole.recordingId, durationMs: r.durationMs, whole, cuts });
       setRecordedSlides(r.slides);
+      setRecordedHints(r.speakerHints ?? []);
       setFile(r.file);
       return true;
     },
@@ -347,7 +348,6 @@ export function UploadPage() {
         setEditing(true);
       }
       setRemovedSlides(new Set());
-      setRecordedHints(r.speakerHints ?? []);
       if (!titleTouched) {
         const when = `${monthDay(r.startedAt, locale)} ${time(r.startedAt, locale)}`;
         setTitle(r.source === "meeting" ? t("recorder.defaultTitleMeeting", { when }) : t("recorder.defaultTitleMic", { when }));
@@ -507,6 +507,7 @@ export function UploadPage() {
           summary: autoSummary && summary.prompt.trim() ? normalizeRequest(summary, templates?.templates ?? []) : null,
           seriesId,
           pipeline: hasPipeline ? pipeline : null,
+          presetId: presetId ?? undefined,
           speakerHints: recordedHints.length ? recordedHints : undefined,
           // So a prepaid account's minutes are checked before anything is sent.
           durationSec: mediaDuration != null && mediaDuration > 0 ? mediaDuration : null,

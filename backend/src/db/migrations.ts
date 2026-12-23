@@ -819,11 +819,17 @@ export const migrations: string[] = [
     model       TEXT,
     usage       TEXT,
     error       TEXT,
+    hold        INTEGER,
+    charged     INTEGER,
     created_at  INTEGER NOT NULL,
     started_at  INTEGER,
     finished_at INTEGER
   );
   CREATE INDEX study_guides_meeting ON study_guides(meeting_id, created_at DESC);
+  CREATE INDEX series_commitments_source_m ON series_commitments(source_meeting_id) WHERE source_meeting_id IS NOT NULL;
+  CREATE INDEX series_commitments_resolved_m ON series_commitments(resolved_meeting_id) WHERE resolved_meeting_id IS NOT NULL;
+  CREATE INDEX series_decisions_meeting ON series_decisions(meeting_id) WHERE meeting_id IS NOT NULL;
+  CREATE INDEX term_corrections_meeting ON term_corrections(meeting_id) WHERE meeting_id IS NOT NULL;
 
   ALTER TABLE transcribe_presets ADD COLUMN pipeline TEXT;
 

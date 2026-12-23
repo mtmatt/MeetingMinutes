@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { db, now } from "../db";
-import { formatClock, newId, parseJson } from "../lib/util";
+import { formatClock, newId, parseJson, sha256 } from "../lib/util";
 import type {
   MeetingRow,
   SegmentRow,
@@ -14,9 +14,10 @@ import type {
   StudyGuideRow,
   StudySlideNote,
 } from "../types";
+import { chargeSummary } from "./credits";
 import { publish } from "./events";
 import { chat } from "./llm";
-import { cleanModelOutput } from "./localSummary";
+import { cleanModelOutput, estimateTokens } from "./localSummary";
 import { getMeeting, touchMeeting } from "./meetings";
 import { listSlides, slideBase64, slidePath, slideTokens } from "./slides";
 import { chatTarget, containsSecret, transcriptIsTaiwanese } from "./summarizer";
@@ -70,12 +71,26 @@ export function latestStudyGuide(meetingId: string) {
   return row ? studyGuidePublic(row) : null;
 }
 
-export function enqueueStudyGuide(meeting: MeetingRow, userId: string): StudyGuideRow {
+export function studyGuideEstimatedTokens(meetingId: string): { input: number; output: number } {
+  const chars =
+    db.query<{ n: number | null }, { m: string }>("SELECT SUM(LENGTH(text)) AS n FROM segments WHERE meeting_id = $m").get({ m: meetingId })?.n ?? 0;
+  const slideCount = db.query<{ n: number }, { m: string }>("SELECT COUNT(*) AS n FROM slides WHERE meeting_id = $m").get({ m: meetingId })?.n ?? 0;
+  return { input: Math.min(60_000, Math.max(2000, Math.ceil(chars * 1.1) + Math.min(12, slideCount) * 1200)), output: 4096 };
+}
+
+export function activeStudyGuide(meetingId: string): StudyGuideRow | null {
+  return db
+    .query<StudyGuideRow, { m: string }>("SELECT * FROM study_guides WHERE meeting_id = $m AND status IN ('queued', 'running') LIMIT 1")
+    .get({ m: meetingId });
+}
+
+export function enqueueStudyGuide(meeting: MeetingRow, userId: string, hold: number | null = null): StudyGuideRow {
   const id = newId(12);
-  db.query("INSERT INTO study_guides (id, meeting_id, created_by, status, created_at) VALUES ($id, $m, $u, 'queued', $t)").run({
+  db.query("INSERT INTO study_guides (id, meeting_id, created_by, status, hold, created_at) VALUES ($id, $m, $u, 'queued', $hold, $t)").run({
     id,
     m: meeting.id,
     u: userId,
+    hold,
     t: now(),
   });
   publish(meeting.owner_id, { type: "meeting.updated", meetingId: meeting.id });
@@ -401,15 +416,25 @@ ${sectionPrompt.slice(0, 48_000)}`,
       }
     }
 
-    db.query(
-      "UPDATE study_guides SET status = 'done', guide_json = $g, model = $model, usage = $usage, error = NULL, finished_at = $t WHERE id = $id AND status = 'running'",
-    ).run({
-      id: row.id,
-      g: JSON.stringify(data),
-      model,
-      usage: usage ? JSON.stringify(usage) : null,
-      t: now(),
-    });
+    db.transaction(() => {
+      const done = db
+        .query(
+          "UPDATE study_guides SET status = 'done', guide_json = $g, model = $model, usage = $usage, error = NULL, finished_at = $t WHERE id = $id AND status = 'running'",
+        )
+        .run({
+          id: row.id,
+          g: JSON.stringify(data),
+          model,
+          usage: usage ? JSON.stringify(usage) : null,
+          t: now(),
+        });
+      if (done.changes && row.hold != null && row.created_by && usage) {
+        const input = usage.input_tokens ?? estimateTokens(JSON.stringify(data));
+        const output = usage.output_tokens ?? estimateTokens(JSON.stringify(data));
+        const cost = chargeSummary(row.created_by, m, input, output, row.created_at);
+        if (cost != null) db.query("UPDATE study_guides SET charged = $c WHERE id = $id").run({ id: row.id, c: cost });
+      }
+    })();
   } catch (e) {
     const canceled = ctrl.signal.aborted;
     db.query("UPDATE study_guides SET status = $st, error = $err, finished_at = $t WHERE id = $id AND status = 'running'").run({
@@ -561,8 +586,10 @@ export function buildAnkiApkg(meeting: MeetingRow, flashcards: StudyFlashcard[])
   try {
     const ankiDb = new Database(tmpPath, { create: true, strict: true });
     const createdSec = Math.floor(now() / 1000);
-    const deckId = 1700000000000 + Math.floor(Math.random() * 100000);
-    const modelId = 1600000000000 + Math.floor(Math.random() * 100000);
+    // H1: deterministic deck/model/note IDs from meeting ID so re-importing updates rather than duplicating cards.
+    const stableInt = (seed: string, base: number) => base + (parseInt(sha256(seed).slice(0, 10), 16) % 900_000_000);
+    const deckId = stableInt(`deck:${meeting.id}`, 1_700_000_000_000);
+    const modelId = stableInt(`model:${meeting.id}`, 1_600_000_000_000);
 
     ankiDb.exec(`
       CREATE TABLE col (
@@ -622,9 +649,29 @@ export function buildAnkiApkg(meeting: MeetingRow, flashcards: StudyFlashcard[])
         vers: [],
       },
     };
+    // H1: include all required Anki2 deck fields (dyn, conf, *Today, extend*) so Anki 26+ decodes cleanly.
+    const deckFields = {
+      dyn: 0,
+      conf: 1,
+      newToday: [0, 0],
+      revToday: [0, 0],
+      lrnToday: [0, 0],
+      timeToday: [0, 0],
+      extendNew: 0,
+      extendRev: 0,
+      collapsed: false,
+      browserCollapsed: false,
+    };
     const decks = {
-      "1": { id: 1, name: "Default", mod: createdSec, usn: 0, collapsed: false, desc: "" },
-      [String(deckId)]: { id: deckId, name: deckName, mod: createdSec, usn: 0, collapsed: false, desc: `Exported from Minutes (${meeting.title})` },
+      "1": { id: 1, name: "Default", mod: createdSec, usn: 0, desc: "", ...deckFields },
+      [String(deckId)]: {
+        id: deckId,
+        name: deckName,
+        mod: createdSec,
+        usn: 0,
+        desc: `Exported from Minutes (${meeting.title})`,
+        ...deckFields,
+      },
     };
     const dconf = {
       "1": {
@@ -676,10 +723,11 @@ export function buildAnkiApkg(meeting: MeetingRow, flashcards: StudyFlashcard[])
       "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data) VALUES ($id, $nid, $did, 0, $mod, -1, 0, 0, $due, 0, 0, 0, 0, 0, 0, 0, 0, '')",
     );
 
-    const baseId = now();
+    const baseId = stableInt(`notes:${meeting.id}`, 1_500_000_000_000);
     flashcards.forEach((card, i) => {
       const nid = baseId + i * 2;
       const cid = nid + 1;
+      const guid = sha256(`guid:${meeting.id}:${card.id || i}:${card.front}`).slice(0, 10);
       const slideFile = card.slideId ? slideMediaName.get(card.slideId) : undefined;
       const tsHtml = card.timestampSec != null ? `<div class="ts">[${formatClock(card.timestampSec)}]</div>` : "";
       const imgHtml = slideFile ? `<div><img src="${slideFile}" alt="slide"></div>` : "";
@@ -689,7 +737,7 @@ export function buildAnkiApkg(meeting: MeetingRow, flashcards: StudyFlashcard[])
       const tags = card.tags.length ? ` ${card.tags.join(" ")} ` : " minutes ";
       insNote.run({
         id: nid,
-        guid: newId(10),
+        guid,
         mid: modelId,
         mod: createdSec,
         tags,

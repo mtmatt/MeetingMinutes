@@ -155,11 +155,14 @@ Rules:
 
   // Deduplicate terms
   const uniqueTerms = normalizeTerms(extractedTerms.join("\n")).split("\n").filter(Boolean).slice(0, 60);
-  const currentOpts: TranscribeOptions = { ...DEFAULT_OPTIONS, ...parseJson<Partial<TranscribeOptions>>(meeting.options, {}) };
-  const merged = uniqueTerms.length ? mergeVocabulary(currentOpts.vocabulary, uniqueTerms) : currentOpts.vocabulary;
+  let merged = parseJson<Partial<TranscribeOptions>>(meeting.options, {}).vocabulary ?? "";
 
   const t = now();
   db.transaction(() => {
+    // M1: re-read current meeting & options inside the transaction so concurrent edits are never overwritten
+    // and a deleted meeting does not fail.
+    const live = getMeeting(meeting.id);
+    if (!live) return;
     const updSlide = db.query("UPDATE slides SET ocr_terms = $terms, ocr_text = $text WHERE id = $id AND meeting_id = $m");
     for (const [sid, info] of Object.entries(perSlide)) {
       updSlide.run({
@@ -170,6 +173,8 @@ Rules:
       });
     }
     if (uniqueTerms.length) {
+      const currentOpts: TranscribeOptions = { ...DEFAULT_OPTIONS, ...parseJson<Partial<TranscribeOptions>>(live.options, {}) };
+      merged = mergeVocabulary(currentOpts.vocabulary, uniqueTerms);
       const nextOpts = { ...currentOpts, vocabulary: merged };
       db.query("UPDATE meetings SET options = $opts, slide_vocabulary = $sv, updated_at = $t WHERE id = $id").run({
         id: meeting.id,
@@ -181,7 +186,7 @@ Rules:
         "INSERT INTO term_corrections (owner_id, meeting_id, wrong_text, right_text, source, created_at) VALUES ($u, $m, '', $right, 'slide', $t)",
       );
       for (const term of uniqueTerms.slice(0, 25)) {
-        insCorr.run({ u: meeting.owner_id, m: meeting.id, right: term, t });
+        insCorr.run({ u: live.owner_id, m: live.id, right: term, t });
       }
     }
   })();
@@ -269,7 +274,8 @@ export function alignSpeakerHints(meeting: MeetingRow): { renamed: { key: string
     const totalWeight = ranked.reduce((s, [, v]) => s + v.weight, 0);
     const [topNorm, top] = ranked[0]!;
     const share = totalWeight > 0 ? top.weight / totalWeight : 0;
-    if ((top.count >= 2 && share >= 0.6) || (top.count === 1 && top.weight >= 0.85 && share === 1)) {
+    // M7: require at least 2 independent votes with >=60% share before auto-confirming a speaker & enrolling voiceprint.
+    if (top.count >= 2 && share >= 0.6) {
       candidates.push({ key: sp.key, name: top.display, norm: topNorm, votes: top.count, weight: top.weight, share });
     }
   }
@@ -327,8 +333,20 @@ export function extractCorrectionPair(before: string, after: string): { wrong: s
   let s = suffix;
   while (s > 0 && (isLatin(x[x.length - s]) || isLatin(y[y.length - s]))) s--;
 
-  const wrong = x.slice(p, x.length - s).join("").trim();
-  const right = y.slice(p, y.length - s).join("").trim();
+  let wrong = x.slice(p, x.length - s).join("").trim();
+  let right = y.slice(p, y.length - s).join("").trim();
+
+  // M6: single-character CJK name/term fix (e.g. 王小明 -> 王曉明): expand 1-2 neighboring CJK characters
+  // so the full proper noun is learned rather than dropped for being 1 char long.
+  if ([...right].length === 1 && CJK_RE.test(right)) {
+    let ep = p;
+    let es = s;
+    if (ep > 0 && CJK_RE.test(y[ep - 1]!)) ep--;
+    if (es > 0 && CJK_RE.test(y[y.length - es]!)) es--;
+    if (ep === p && ep > 0 && CJK_RE.test(y[ep - 1]!)) ep--;
+    wrong = x.slice(ep, x.length - es).join("").trim();
+    right = y.slice(ep, y.length - es).join("").trim();
+  }
 
   if (!right || right === wrong) return null;
   const rLen = [...right].length;
@@ -479,6 +497,10 @@ export function acceptGlossarySuggestion(
     }
     db.query("UPDATE glossaries SET terms = $terms, updated_at = $t WHERE id = $id").run({ id: g.id, terms: combined, t });
     return db.query<GlossaryRow, { id: string }>("SELECT * FROM glossaries WHERE id = $id").get({ id: g.id })!;
+  }
+  // L1: enforce the 2,000-character budget when creating a new glossary too.
+  if (cleanTerms.split("\n").join(", ").length > MAX_VOCAB_CHARS) {
+    throw new Error("A list can be at most 2,000 characters.");
   }
   const name = (target.newGlossaryName ?? "").trim() || "Learned terms";
   const id = newId(10);

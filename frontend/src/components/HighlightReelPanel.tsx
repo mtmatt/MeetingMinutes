@@ -63,6 +63,17 @@ export function HighlightReelModal({ meeting, onClose }: { meeting: MeetingDetai
   const [playing, setPlaying] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const activeClips = useMemo(() => clips.filter((_, i) => enabled[i] !== false), [clips, enabled]);
+  useEffect(() => {
+    if (activeClips.length === 0) {
+      setActiveIdx(0);
+      if (playing) {
+        audioRef.current?.pause();
+        setPlaying(false);
+      }
+    } else if (activeIdx >= activeClips.length) {
+      setActiveIdx(activeClips.length - 1);
+    }
+  }, [activeClips.length, activeIdx, playing]);
   const activeClip = activeClips[activeIdx] ?? activeClips[0] ?? null;
   const totalSec = useMemo(
     () => activeClips.reduce((s, c) => s + Math.max(0, c.endSec - c.startSec), 0),

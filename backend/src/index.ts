@@ -17,6 +17,7 @@ import { kick, recoverSummaries } from "./services/summarizer";
 import { recoverRefinements } from "./services/refine";
 import { recoverHighlightReels } from "./services/highlights";
 import { recoverStudyGuides } from "./services/studyGuide";
+import { recoverPipelineRuns } from "./services/pipelines";
 import { seedBuiltinTemplates } from "./services/templates";
 import { bindHelp, handoffHandler, redirectHandler } from "./redirect";
 
@@ -25,6 +26,7 @@ recoverSummaries();
 recoverRefinements();
 recoverHighlightReels();
 recoverStudyGuides();
+recoverPipelineRuns();
 
 const app = createApp();
 

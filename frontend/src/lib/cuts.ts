@@ -70,6 +70,18 @@ export function slidesAfterCuts<S extends { at: number; seen?: TimeRange[] }>(sl
     .sort((a, b) => a.at - b.at);
 }
 
+/**
+ * Remap live speaker hints after cuts: drop hints that fell inside a cut, and
+ * shift surviving hints to their new timestamps so voiceprint alignment stays accurate.
+ */
+export function hintsAfterCuts<H extends { at: number }>(hints: readonly H[], cuts: readonly TimeRange[]): H[] {
+  if (!hints.length || !cuts.length) return [...hints];
+  return hints
+    .filter((h) => !cutAt(cuts, h.at))
+    .map((h) => ({ ...h, at: afterCuts(cuts, h.at) }))
+    .sort((a, b) => a.at - b.at);
+}
+
 /** The first moment of `range` that no cut takes. */
 function firstKept(cuts: readonly TimeRange[], range: TimeRange): number | null {
   let t = range.start;

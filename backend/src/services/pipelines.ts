@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { z } from "zod";
+import { RateLimiter } from "../auth/ratelimit";
 import { config } from "../config";
 import { db, now } from "../db";
 import { decryptSecret, encryptSecret } from "../lib/crypto";
@@ -7,14 +8,20 @@ import { safeFetch } from "../lib/safeFetch";
 import { newId, parseJson } from "../lib/util";
 import type { MeetingRow, PipelineConfig, PipelineRunRow, PipelineStepResult, SummaryRow, UserRow } from "../types";
 import { effectiveMeetingNames, extractActionItems } from "./actionItems";
+import { CreditsError, tokensHold } from "./credits";
 import { publish } from "./events";
-import { enqueueHighlightReel } from "./highlights";
+import { enqueueHighlightReel, highlightEstimatedTokens } from "./highlights";
 import { mailConfigured, sendMail } from "./mail";
 import { meetingOptions, summaryExcerpt } from "./meetings";
 import { syncMeetingToSeries } from "./series";
 import { importActionItemsToTodoist, listImportedItems } from "./todoist";
 
 const WEBHOOK_TIMEOUT_MS = 12_000;
+const dailyEmailLimiter = new RateLimiter(20, 24 * 60 * 60_000);
+
+export function recoverPipelineRuns() {
+  db.query("UPDATE pipeline_runs SET status = 'failed', finished_at = $t WHERE status = 'running'").run({ t: now() });
+}
 
 let allowLocalWebhookForTest = false;
 export function setAllowLocalWebhookForTest(v: boolean) {
@@ -101,7 +108,8 @@ export function preparePipelineForStore(
     out.webhook = {
       enabled: input.webhook.enabled,
       kind: input.webhook.kind,
-      url: input.webhook.url.trim(),
+      // H3: never keep an arbitrary URL on LINE webhooks (always targets LINE's official push endpoint).
+      url: input.webhook.kind === "line" ? "" : input.webhook.url.trim(),
       secretEnc,
       lineTargetId: input.webhook.lineTargetId ?? null,
     };
@@ -152,7 +160,8 @@ async function sendWebhook(
   meeting: MeetingRow,
   summary: SummaryRow | null,
 ): Promise<string> {
-  const url = cfg.kind === "line" && !cfg.url ? "https://api.line.me/v2/bot/message/push" : cfg.url;
+  // H3: LINE channel access token must ONLY ever be sent to LINE's official Messaging API endpoint.
+  const url = cfg.kind === "line" ? "https://api.line.me/v2/bot/message/push" : cfg.url;
   if (!url) throw new Error("Webhook URL is empty.");
 
   const secret = cfg.secretEnc ? decryptSecret(cfg.secretEnc, secretAad(userId)) : null;
@@ -282,25 +291,34 @@ export async function runMeetingPipeline(
       } else {
         const mOpts = meetingOptions(meeting);
         const names = effectiveMeetingNames(owner.meeting_name, mOpts.mySpeakerName);
-        const extracted = extractActionItems(summary.content, names);
+        const extracted = extractActionItems(summary.content, names).filter((x) => !x.completed);
         const onlyMine = cfg.autoTodoist.onlyMine !== false;
-        const candidates = onlyMine && names.length > 0 ? extracted.filter((x) => x.matchesUser) : extracted;
-        const already = listImportedItems(owner.id, summary.id);
-        const pending = candidates.filter((x) => !already.has(x.hash)).slice(0, 25);
-        if (pending.length === 0) {
-          steps.push({ step: "todoist", status: "skipped", detail: "No new matching action items.", ranAt: now() });
-        } else {
-          const res = await importActionItemsToTodoist(owner, meeting, summary.id, pending, {
-            projectId: cfg.autoTodoist.projectId,
-            labels: cfg.autoTodoist.labels,
-            dueField: cfg.autoTodoist.dueField,
-          });
+        if (onlyMine && names.length === 0) {
           steps.push({
             step: "todoist",
-            status: res.failed.length && !res.created.length ? "failed" : "done",
-            detail: `Created ${res.created.length} task(s)${res.failed.length ? `, ${res.failed.length} failed` : ""}.`,
+            status: "skipped",
+            detail: "Set your meeting name in Settings to filter 'only mine' action items.",
             ranAt: now(),
           });
+        } else {
+          const candidates = onlyMine ? extracted.filter((x) => x.matchesUser) : extracted;
+          const already = listImportedItems(owner.id, summary.id);
+          const pending = candidates.filter((x) => !already.has(x.hash)).slice(0, 25);
+          if (pending.length === 0) {
+            steps.push({ step: "todoist", status: "skipped", detail: "No new matching action items.", ranAt: now() });
+          } else {
+            const res = await importActionItemsToTodoist(owner, meeting, summary.id, pending, {
+              projectId: cfg.autoTodoist.projectId,
+              labels: cfg.autoTodoist.labels,
+              dueField: cfg.autoTodoist.dueField,
+            });
+            steps.push({
+              step: "todoist",
+              status: res.failed.length && !res.created.length ? "failed" : "done",
+              detail: `Created ${res.created.length} task(s)${res.failed.length ? `, ${res.failed.length} failed` : ""}.`,
+              ranAt: now(),
+            });
+          }
         }
       }
     } catch (e) {
@@ -316,8 +334,8 @@ export async function runMeetingPipeline(
       } else {
         const res = await syncMeetingToSeries(meeting, {
           summaryId: summary?.id,
-          useLlm: true,
-          autoCompleteTodoist: true,
+          useLlm: false,
+          autoCompleteTodoist: false,
         });
         steps.push({
           step: "series_sync",
@@ -342,33 +360,65 @@ export async function runMeetingPipeline(
       if (existing && opts.trigger === "auto") {
         steps.push({ step: "highlights", status: "skipped", detail: "Highlight reel already exists.", ranAt: now() });
       } else {
-        enqueueHighlightReel(meeting, owner.id, cfg.autoHighlights.targetSec ?? 120);
-        steps.push({ step: "highlights", status: "done", detail: `Queued ${cfg.autoHighlights.targetSec ?? 120}s highlight reel.`, ranAt: now() });
+        const est = highlightEstimatedTokens(meeting.id);
+        let hold: number | null = null;
+        try {
+          hold = tokensHold(owner, est.input, est.output);
+        } catch (e) {
+          if (e instanceof CreditsError) {
+            steps.push({ step: "highlights", status: "skipped", detail: "Not enough plan allowance.", ranAt: now() });
+            hold = -1;
+          } else {
+            throw e;
+          }
+        }
+        if (hold !== -1) {
+          enqueueHighlightReel(meeting, owner.id, cfg.autoHighlights.targetSec ?? 120, hold);
+          steps.push({ step: "highlights", status: "done", detail: `Queued ${cfg.autoHighlights.targetSec ?? 120}s highlight reel.`, ranAt: now() });
+        }
       }
     } catch (e) {
       steps.push({ step: "highlights", status: "failed", detail: e instanceof Error ? e.message : String(e), ranAt: now() });
     }
   }
 
-  // 4) Email Recap
+  // 4) Email Recap (C2: prevent SMTP abuse — restrict non-admin accounts to their own verified email and cap daily volume)
   if (cfg.notifyEmail?.enabled && cfg.notifyEmail.recipients.length > 0) {
     try {
       if (!mailConfigured()) {
         steps.push({ step: "email", status: "skipped", detail: "SMTP is not configured on this server.", ranAt: now() });
       } else {
-        const link = config.publicUrl ? `${config.publicUrl.replace(/\/+$/, "")}/m/${meeting.id}` : null;
-        const bodyText = `${meeting.title}\n\n${summary?.content ?? "(Summary not available yet)"}${link ? `\n\nOpen in Minutes: ${link}` : ""}`;
-        let sent = 0;
-        for (const to of cfg.notifyEmail.recipients.slice(0, 5)) {
-          await sendMail({
-            to,
-            subject: `Minutes: ${meeting.title}`,
-            text: bodyText,
-            links: link ? [link] : undefined,
+        const verifiedSelf = owner.email && owner.email_verified_at != null ? owner.email.toLowerCase() : null;
+        const allowedRecipients =
+          owner.role === "admin"
+            ? cfg.notifyEmail.recipients.slice(0, 5)
+            : cfg.notifyEmail.recipients.filter((r) => verifiedSelf && r.toLowerCase() === verifiedSelf).slice(0, 1);
+        if (allowedRecipients.length === 0) {
+          steps.push({
+            step: "email",
+            status: "skipped",
+            detail: "Only your verified account email can receive automated recaps.",
+            ranAt: now(),
           });
-          sent++;
+        } else if (dailyEmailLimiter.check(owner.id) > 0) {
+          steps.push({ step: "email", status: "skipped", detail: "Daily email recap limit reached.", ranAt: now() });
+        } else {
+          const link = config.publicUrl ? `${config.publicUrl.replace(/\/+$/, "")}/m/${meeting.id}` : null;
+          const bodyText = `${meeting.title}\n\n${summary?.content ?? "(Summary not available yet)"}${link ? `\n\nOpen in Minutes: ${link}` : ""}`;
+          let sent = 0;
+          for (const to of allowedRecipients) {
+            if (dailyEmailLimiter.check(owner.id) > 0) break;
+            dailyEmailLimiter.hit(owner.id);
+            await sendMail({
+              to,
+              subject: `Minutes: ${meeting.title}`,
+              text: bodyText,
+              links: link ? [link] : undefined,
+            });
+            sent++;
+          }
+          steps.push({ step: "email", status: "done", detail: `Sent to ${sent} recipient(s).`, ranAt: now() });
         }
-        steps.push({ step: "email", status: "done", detail: `Sent to ${sent} recipient(s).`, ranAt: now() });
       }
     } catch (e) {
       steps.push({ step: "email", status: "failed", detail: e instanceof Error ? e.message : String(e), ranAt: now() });

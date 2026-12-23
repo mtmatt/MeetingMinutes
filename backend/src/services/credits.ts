@@ -84,7 +84,19 @@ export function heldCredits(userId: string, exceptMeeting?: string, begunBy = Nu
         "SELECT SUM(hold) AS n FROM refinements WHERE created_by = $u AND status IN ('queued', 'running') AND hold IS NOT NULL AND created_at <= $b",
       )
       .get({ u: userId, b: begunBy })?.n ?? 0;
-  return jobs + summaries + refinements;
+  const highlights =
+    db
+      .query<{ n: number | null }, { u: string; b: number }>(
+        "SELECT SUM(hold) AS n FROM highlight_reels WHERE created_by = $u AND status IN ('queued', 'running') AND hold IS NOT NULL AND created_at <= $b",
+      )
+      .get({ u: userId, b: begunBy })?.n ?? 0;
+  const studyGuides =
+    db
+      .query<{ n: number | null }, { u: string; b: number }>(
+        "SELECT SUM(hold) AS n FROM study_guides WHERE created_by = $u AND status IN ('queued', 'running') AND hold IS NOT NULL AND created_at <= $b",
+      )
+      .get({ u: userId, b: begunBy })?.n ?? 0;
+  return jobs + summaries + refinements + highlights + studyGuides;
 }
 
 export function balanceOf(userId: string): number {

@@ -427,19 +427,23 @@ async function execute(summary: SummaryRow, ctrl: AbortController) {
     if (!canceled) console.error(`[summarizer] summary ${summary.id} failed:`, e instanceof Error ? e.message : e);
   }
   publish(meeting.owner_id, { type: "summary.updated", meetingId: meeting.id, summaryId: summary.id });
-  // Post-summary automation: when a meeting's summary succeeds, sync into its series ledger
-  // and run any configured post-meeting pipeline on the first finished summary.
+  // Post-summary automation: when a meeting's summary succeeds, run configured auto-pipeline at most once
+  // per meeting (M8), and always sync the series ledger when the pipeline itself does not (H4).
   const finishedRow = db.query<{ status: string }, { id: string }>("SELECT status FROM summaries WHERE id = $id").get({ id: summary.id });
   if (finishedRow?.status === "done") {
-    const doneCount =
-      db.query<{ n: number }, { m: string }>("SELECT COUNT(*) AS n FROM summaries WHERE meeting_id = $m AND status = 'done'").get({ m: meeting.id })?.n ?? 0;
     const freshMeeting = db.query<MeetingRow, { id: string }>("SELECT * FROM meetings WHERE id = $id").get({ id: meeting.id });
     if (freshMeeting) {
-      if (freshMeeting.pipeline && doneCount === 1) {
+      const alreadyAutoRan = !!db
+        .query<{ id: string }, { m: string }>("SELECT id FROM pipeline_runs WHERE meeting_id = $m AND trigger = 'auto' LIMIT 1")
+        .get({ m: freshMeeting.id });
+      const pipeCfg = parseJson<{ autoSeriesSync?: { enabled?: boolean } } | null>(freshMeeting.pipeline ?? null, null);
+      const willPipelineSync = Boolean(freshMeeting.pipeline && !alreadyAutoRan && pipeCfg?.autoSeriesSync?.enabled);
+      if (freshMeeting.pipeline && !alreadyAutoRan) {
         void runMeetingPipeline(freshMeeting, { trigger: "auto", summaryId: summary.id }).catch((err) =>
           console.error(`[pipeline] auto run failed for ${freshMeeting.id}:`, err),
         );
-      } else if (freshMeeting.series_id && doneCount === 1) {
+      }
+      if (freshMeeting.series_id && !willPipelineSync) {
         void syncMeetingToSeries(freshMeeting, { summaryId: summary.id, useLlm: false }).catch((err) =>
           console.error(`[series] auto sync failed for ${freshMeeting.id}:`, err),
         );

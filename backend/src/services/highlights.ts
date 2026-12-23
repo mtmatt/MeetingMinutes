@@ -1,9 +1,10 @@
 import { db, now } from "../db";
 import { formatClock, newId, parseJson } from "../lib/util";
 import type { HighlightClip, HighlightReelRow, MeetingRow, SegmentRow, SlideRow, SpeakerRow } from "../types";
+import { chargeSummary } from "./credits";
 import { publish } from "./events";
 import { chat } from "./llm";
-import { cleanModelOutput } from "./localSummary";
+import { cleanModelOutput, estimateTokens } from "./localSummary";
 import { getMeeting, touchMeeting } from "./meetings";
 import { listSlides } from "./slides";
 import { chatTarget, containsSecret, renderTranscript, transcriptIsTaiwanese } from "./summarizer";
@@ -47,13 +48,27 @@ export function getHighlightReel(meetingId: string, reelId: string): HighlightRe
     .get({ id: reelId, m: meetingId });
 }
 
-export function enqueueHighlightReel(meeting: MeetingRow, userId: string, targetSec = 120): HighlightReelRow {
+export function highlightEstimatedTokens(meetingId: string): { input: number; output: number } {
+  const chars =
+    db.query<{ n: number | null }, { m: string }>("SELECT SUM(LENGTH(text)) AS n FROM segments WHERE meeting_id = $m").get({ m: meetingId })?.n ?? 0;
+  return { input: Math.min(60_000, Math.max(1500, Math.ceil(chars * 1.1) + 2000)), output: 2048 };
+}
+
+export function activeHighlightReel(meetingId: string): HighlightReelRow | null {
+  return db
+    .query<HighlightReelRow, { m: string }>(
+      "SELECT * FROM highlight_reels WHERE meeting_id = $m AND status IN ('queued', 'running') LIMIT 1",
+    )
+    .get({ m: meetingId });
+}
+
+export function enqueueHighlightReel(meeting: MeetingRow, userId: string, targetSec = 120, hold: number | null = null): HighlightReelRow {
   const clamped = Math.max(30, Math.min(300, Math.round(targetSec)));
   const id = newId(12);
   db.query(
-    `INSERT INTO highlight_reels (id, meeting_id, created_by, status, target_sec, created_at)
-     VALUES ($id, $m, $u, 'queued', $sec, $t)`,
-  ).run({ id, m: meeting.id, u: userId, sec: clamped, t: now() });
+    `INSERT INTO highlight_reels (id, meeting_id, created_by, status, target_sec, hold, created_at)
+     VALUES ($id, $m, $u, 'queued', $sec, $hold, $t)`,
+  ).run({ id, m: meeting.id, u: userId, sec: clamped, hold, t: now() });
   publish(meeting.owner_id, { type: "meeting.updated", meetingId: meeting.id });
   kick();
   return db.query<HighlightReelRow, { id: string }>("SELECT * FROM highlight_reels WHERE id = $id").get({ id })!;
@@ -66,10 +81,16 @@ export function updateHighlightClips(meeting: MeetingRow, reelId: string, clips:
   const normalized: HighlightClip[] = clips
     .filter((c) => Number.isFinite(c.startSec) && Number.isFinite(c.endSec) && c.endSec > c.startSec)
     .slice(0, 20)
+    .map((c) => {
+      const startSec = Math.max(0, Math.min(maxDur, Math.round(c.startSec * 10) / 10));
+      const endSec = Math.max(0, Math.min(maxDur, Math.round(c.endSec * 10) / 10));
+      return { ...c, startSec, endSec };
+    })
+    .filter((c) => c.endSec > c.startSec + 0.1)
     .map((c, idx) => ({
       idx,
-      startSec: Math.max(0, Math.min(maxDur, Math.round(c.startSec * 10) / 10)),
-      endSec: Math.max(0.5, Math.min(maxDur, Math.round(c.endSec * 10) / 10)),
+      startSec: c.startSec,
+      endSec: c.endSec,
       speaker: c.speaker ? c.speaker.trim().slice(0, 80) : null,
       quote: c.quote.trim().slice(0, 600),
       label: c.label.trim().slice(0, 80),
@@ -142,10 +163,37 @@ export function snapClipToSegments(
   endSec: number,
 ): { startSec: number; endSec: number; speaker: string | null; quote: string } | null {
   if (!segments.length) return null;
-  const overlapping = segments.filter((s) => s.end_sec > startSec - 0.5 && s.start_sec < endSec + 0.5);
-  let picked = overlapping;
-  if (!picked.length) {
-    // Pick nearest segment to startSec
+  // H8: require genuine positive overlap (not ±0.5s bleed into adjacent segments), and anchor on the segment with greatest overlap.
+  const scored = segments
+    .map((s) => ({ seg: s, overlap: Math.min(s.end_sec, endSec) - Math.max(s.start_sec, startSec) }))
+    .filter((x) => x.overlap > 0.05);
+
+  let picked: SegmentRow[];
+  if (scored.length > 0) {
+    let bestIdx = 0;
+    for (let i = 1; i < scored.length; i++) {
+      if (scored[i]!.overlap > scored[bestIdx]!.overlap) bestIdx = i;
+    }
+    const anchor = scored[bestIdx]!.seg;
+    // Expand outward from the anchor over overlapping segments while staying within ~38s total.
+    const out: SegmentRow[] = [anchor];
+    let left = bestIdx - 1;
+    let right = bestIdx + 1;
+    while (left >= 0 || right < scored.length) {
+      const firstStart = out[0]!.start_sec;
+      const lastEnd = out[out.length - 1]!.end_sec;
+      const canRight = right < scored.length && scored[right]!.seg.end_sec - firstStart <= 38;
+      const canLeft = left >= 0 && lastEnd - scored[left]!.seg.start_sec <= 38;
+      if (canRight) {
+        out.push(scored[right++]!.seg);
+      } else if (canLeft) {
+        out.unshift(scored[left--]!.seg);
+      } else {
+        break;
+      }
+    }
+    picked = out;
+  } else {
     let nearest = segments[0]!;
     let bestDist = Math.abs(nearest.start_sec - startSec);
     for (const s of segments) {
@@ -157,18 +205,11 @@ export function snapClipToSegments(
     }
     picked = [nearest];
   }
-  // Keep clip reasonably compact (at most ~35 seconds)
-  const bounded: SegmentRow[] = [];
-  const origin = picked[0]!.start_sec;
-  for (const seg of picked) {
-    if (bounded.length > 0 && seg.end_sec - origin > 38) break;
-    bounded.push(seg);
-  }
-  const first = bounded[0]!;
-  const last = bounded[bounded.length - 1]!;
+  const first = picked[0]!;
+  const last = picked[picked.length - 1]!;
   const spKey = first.speaker;
   const speaker = spKey ? (speakers.get(spKey) ?? spKey) : null;
-  const quote = bounded
+  const quote = picked
     .map((s) => s.text.trim())
     .filter(Boolean)
     .join(" ")
@@ -383,18 +424,28 @@ ${transcriptText}`,
     }
 
     const finalTitle = taiwanese ? toTaiwanTraditional(title, speakerNames) : title;
-    db.query(
-      `UPDATE highlight_reels
-       SET status = 'done', title = $title, clips_json = $clips, model = $model, usage = $usage, error = NULL, finished_at = $t
-       WHERE id = $id AND status = 'running'`,
-    ).run({
-      id: reel.id,
-      title: finalTitle,
-      clips: JSON.stringify(snapped),
-      model,
-      usage: usage ? JSON.stringify(usage) : null,
-      t: now(),
-    });
+    db.transaction(() => {
+      const done = db
+        .query(
+          `UPDATE highlight_reels
+           SET status = 'done', title = $title, clips_json = $clips, model = $model, usage = $usage, error = NULL, finished_at = $t
+           WHERE id = $id AND status = 'running'`,
+        )
+        .run({
+          id: reel.id,
+          title: finalTitle,
+          clips: JSON.stringify(snapped),
+          model,
+          usage: usage ? JSON.stringify(usage) : null,
+          t: now(),
+        });
+      if (done.changes && reel.hold != null && reel.created_by && usage) {
+        const input = usage.input_tokens ?? estimateTokens(JSON.stringify(snapped));
+        const output = usage.output_tokens ?? estimateTokens(JSON.stringify(snapped));
+        const cost = chargeSummary(reel.created_by, m, input, output, reel.created_at);
+        if (cost != null) db.query("UPDATE highlight_reels SET charged = $c WHERE id = $id").run({ id: reel.id, c: cost });
+      }
+    })();
   } catch (e) {
     const canceled = ctrl.signal.aborted;
     db.query("UPDATE highlight_reels SET status = $st, error = $err, finished_at = $t WHERE id = $id AND status = 'running'").run({

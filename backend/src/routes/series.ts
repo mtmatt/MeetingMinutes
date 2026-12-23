@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireUser } from "../auth/middleware";
+import { RateLimiter } from "../auth/ratelimit";
 import { db, now } from "../db";
 import { httpError, newId, sha256 } from "../lib/util";
+import { CreditsError, insufficient, tokensHold } from "../services/credits";
 import { getOwnedMeeting } from "../services/meetings";
 import {
   MAX_SERIES_PER_USER,
@@ -23,6 +25,8 @@ import { SMALL_JSON_LIMIT_BYTES, body } from "./validate";
 
 export const seriesRoutes = new Hono<AppEnv>();
 seriesRoutes.use(requireUser);
+
+const seriesLlmLimiter = new RateLimiter(12, 15 * 60_000);
 
 function ownedSeries(userId: string, id: string): SeriesRow {
   const s = getOwnedSeries(id, userId);
@@ -143,6 +147,17 @@ seriesRoutes.post("/:id/sync", async (c) => {
         )
         .get({ s: s.id, u: user.id });
   if (!target) httpError(404, "No ready meeting found in this series to sync.", "not_found");
+  if (v.useLlm) {
+    const retry = seriesLlmLimiter.check(user.id);
+    if (retry > 0) httpError(429, "Too many series sync requests. Try again shortly.", "rate_limited", { retryAfter: retry });
+    try {
+      tokensHold(user, 6000, 1500);
+    } catch (e) {
+      if (e instanceof CreditsError) insufficient(e, "summary");
+      throw e;
+    }
+    seriesLlmLimiter.hit(user.id);
+  }
   const result = await syncMeetingToSeries(target, {
     useLlm: v.useLlm,
     autoCompleteTodoist: v.autoCompleteTodoist,
@@ -259,7 +274,18 @@ seriesRoutes.patch("/:id/decisions/:did", async (c) => {
 seriesRoutes.post("/:id/briefing", async (c) => {
   const user = c.get("user");
   const s = ownedSeries(user.id, c.req.param("id"));
+  const retry = seriesLlmLimiter.check(user.id);
+  if (retry > 0) httpError(429, "Too many briefing requests. Try again shortly.", "rate_limited", { retryAfter: retry });
+  try {
+    tokensHold(user, 4000, 1500);
+  } catch (e) {
+    if (e instanceof CreditsError) insufficient(e, "summary");
+    throw e;
+  }
+  seriesLlmLimiter.hit(user.id);
   const briefing = await generateSeriesBriefing(s, user);
+  const fresh = getOwnedSeries(s.id, user.id);
+  if (!fresh) httpError(404, "Series not found.", "not_found");
   return c.json({
     briefing: {
       id: briefing.id,
@@ -268,6 +294,6 @@ seriesRoutes.post("/:id/briefing", async (c) => {
       model: briefing.model,
       createdAt: briefing.created_at,
     },
-    series: seriesDetail(ownedSeries(user.id, s.id)),
+    series: seriesDetail(fresh),
   });
 });

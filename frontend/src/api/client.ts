@@ -247,6 +247,7 @@ export const api = {
     summary: SummaryRequest | null;
     seriesId?: string | null;
     pipeline?: PipelineConfigInput | null;
+    presetId?: string | null;
     speakerHints?: SpeakerHint[];
     durationSec?: number | null;
   }) => post<{ meeting: MeetingSummary; chunkSize: number }>("/meetings", b),

@@ -115,7 +115,7 @@ export function MermaidDiagram({ code, onSeek }: { code: string; onSeek?: (sec: 
     return () => {
       for (const fn of cleanups) fn();
     };
-  }, [svg, onSeek, t]);
+  }, [svg, onSeek, t, showCode]);
 
   const copySource = async () => {
     await navigator.clipboard.writeText(code).catch(() => undefined);
@@ -197,29 +197,119 @@ export function KatexFormula({ latex, display = false }: { latex: string; displa
   );
 }
 
-const MATH_TOKEN_RE = /(\$\$[\s\S]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$)/g;
+export interface MathToken {
+  kind: "text" | "inline" | "display";
+  value: string;
+}
+
+const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/;
+
+/**
+ * Tokenize text into plain text, inline `$...$` math, and display `$$...$$` math.
+ * Guards against currency strings such as `$100萬增加到$200萬`, `US$100、US$200`, `$5-$10`, or `$50 and $60`.
+ */
+export function tokenizeMath(text: string): MathToken[] {
+  if (!text.includes("$")) return [{ kind: "text", value: text }];
+  const out: MathToken[] = [];
+  const pushText = (s: string) => {
+    if (!s) return;
+    const last = out[out.length - 1];
+    if (last && last.kind === "text") last.value += s;
+    else out.push({ kind: "text", value: s });
+  };
+
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const idx = text.indexOf("$", i);
+    if (idx === -1) {
+      pushText(text.slice(i));
+      break;
+    }
+    if (idx > i) pushText(text.slice(i, idx));
+
+    // Escaped \$
+    if (idx > 0 && text[idx - 1] === "\\") {
+      pushText("$");
+      i = idx + 1;
+      continue;
+    }
+
+    // Display math: $$...$$
+    if (text[idx + 1] === "$") {
+      const close = text.indexOf("$$", idx + 2);
+      if (close !== -1) {
+        const inner = text.slice(idx + 2, close).trim();
+        if (inner.length > 0) {
+          out.push({ kind: "display", value: inner });
+          i = close + 2;
+          continue;
+        }
+      }
+      pushText("$$");
+      i = idx + 2;
+      continue;
+    }
+
+    // Inline math: $...$
+    // Reject currency prefixes like US$100, NT$50, HK$20
+    const prev = idx > 0 ? text[idx - 1]! : "";
+    if (/[A-Za-z]/.test(prev) || idx + 1 >= n || /\s/.test(text[idx + 1]!)) {
+      pushText("$");
+      i = idx + 1;
+      continue;
+    }
+
+    // Find next unescaped single $ on the same line
+    let close = -1;
+    for (let j = idx + 1; j < n; j++) {
+      const ch = text[j]!;
+      if (ch === "\n") break;
+      if (ch === "\\") {
+        j++;
+        continue;
+      }
+      if (ch === "$") {
+        close = j;
+        break;
+      }
+    }
+
+    if (close > idx + 1) {
+      const inner = text.slice(idx + 1, close);
+      const after = close + 1 < n ? text[close + 1]! : "";
+      const invalid =
+        /\s$/.test(inner) ||
+        /\d/.test(after) ||
+        CJK_RE.test(inner) ||
+        /^\d+(?:[.,]\d+)?(?:\s|[-–—]|$)/.test(inner);
+      if (!invalid) {
+        out.push({ kind: "inline", value: inner });
+        i = close + 1;
+        continue;
+      }
+    }
+
+    pushText("$");
+    i = idx + 1;
+  }
+  return out;
+}
 
 /**
  * Render plain text that may contain inline `$...$` or display `$$...$$` LaTeX formulas.
- * Leaves currency values like `$100` untouched.
+ * Leaves currency values like `$100萬`, `US$100`, `$5-$10` untouched.
  */
 export function MathRichText({ text }: { text: string }) {
   if (!text.includes("$")) return <>{text}</>;
-  const parts = text.split(MATH_TOKEN_RE);
-  if (parts.length === 1) return <>{text}</>;
+  const tokens = tokenizeMath(text);
+  if (tokens.length === 1 && tokens[0]!.kind === "text") return <>{text}</>;
   return (
     <>
-      {parts.map((part, idx) => {
-        if (part.startsWith("$$") && part.endsWith("$$") && part.length > 4) {
-          return <KatexFormula key={idx} latex={part.slice(2, -2).trim()} display />;
-        }
-        if (part.startsWith("$") && part.endsWith("$") && part.length > 2) {
-          const inner = part.slice(1, -1);
-          // Avoid treating "$50 and $60" as math when it starts with digits followed by space/words
-          if (/^\d+(?:[.,]\d+)?\s/.test(inner)) return <span key={idx}>{part}</span>;
-          return <KatexFormula key={idx} latex={inner} />;
-        }
-        return <span key={idx}>{part}</span>;
+      {tokens.map((tok, idx) => {
+        if (tok.kind === "display") return <KatexFormula key={idx} latex={tok.value} display />;
+        if (tok.kind === "inline") return <KatexFormula key={idx} latex={tok.value} />;
+        return <span key={idx}>{tok.value}</span>;
       })}
     </>
   );

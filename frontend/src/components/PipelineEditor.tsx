@@ -208,7 +208,19 @@ export function PipelineEditor({
                   key={k}
                   type="button"
                   aria-pressed={webhookKind === k}
-                  onClick={() => onChange({ ...value, webhook: { ...value.webhook!, enabled: true, kind: k } })}
+                  onClick={() =>
+                    onChange({
+                      ...value,
+                      webhook: {
+                        ...value.webhook!,
+                        enabled: true,
+                        kind: k,
+                        url: k === webhookKind ? (value.webhook?.url ?? "") : "",
+                        secret: k === webhookKind ? value.webhook?.secret : "",
+                        lineTargetId: k === "line" ? (value.webhook?.lineTargetId ?? null) : null,
+                      },
+                    })
+                  }
                 >
                   {k === "slack" ? "Slack" : k === "discord" ? "Discord" : k === "line" ? "LINE" : t("pipeline.webhookGeneric")}
                 </button>

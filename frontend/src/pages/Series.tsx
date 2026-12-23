@@ -302,7 +302,7 @@ export function SeriesDetailPage() {
   const runSync = async () => {
     setSyncing(true);
     try {
-      const res = await api.syncSeries(s.id, undefined, true, !!user?.todoistConnected);
+      const res = await api.syncSeries(s.id, undefined, true, false);
       qc.setQueryData(["series", id], { series: res.series });
       void qc.invalidateQueries({ queryKey: ["series"] });
       toast.show(t("series.synced"));

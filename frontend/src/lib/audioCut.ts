@@ -22,7 +22,7 @@ import {
   WEBM,
   WebMOutputFormat,
 } from "mediabunny";
-import { MIN_CUT_SEC, PEAK_SEC, cutAt, slidesAfterCuts, type TimeRange } from "./cuts";
+import { MIN_CUT_SEC, PEAK_SEC, cutAt, hintsAfterCuts, slidesAfterCuts, type TimeRange } from "./cuts";
 import type { RecordedFile } from "./useRecording";
 
 /** What browsers record in (recorder.ts). */
@@ -55,6 +55,7 @@ export async function cutRecording(whole: RecordedFile, cuts: TimeRange[]): Prom
     file: new File([blob], whole.file.name, { type: whole.file.type, lastModified: whole.file.lastModified }),
     durationMs: durationSec * 1000,
     slides: slidesAfterCuts(whole.slides, ranges),
+    speakerHints: hintsAfterCuts(whole.speakerHints ?? [], ranges),
     cuts,
   };
 }
