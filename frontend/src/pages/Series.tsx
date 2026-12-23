@@ -481,6 +481,16 @@ export function SeriesDetailPage() {
                     </p>
                   );
                 },
+                a({ href, children }) {
+                  return (
+                    <a href={href} target="_blank" rel="noopener noreferrer">
+                      {children}
+                    </a>
+                  );
+                },
+                img({ alt }) {
+                  return alt ? <span>{alt}</span> : null;
+                },
                 li({ children }) {
                   return (
                     <li>

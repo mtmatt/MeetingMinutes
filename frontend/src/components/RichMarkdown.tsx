@@ -59,7 +59,7 @@ export function MermaidDiagram({ code, onSeek }: { code: string; onSeek?: (sec: 
           (document.documentElement.dataset.theme !== "light" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
         mermaid.initialize({
           startOnLoad: false,
-          securityLevel: "strict",
+          securityLevel: "stricter" as "strict",
           theme: dark ? "dark" : "neutral",
           fontFamily: "inherit",
         });
@@ -82,6 +82,16 @@ export function MermaidDiagram({ code, onSeek }: { code: string; onSeek?: (sec: 
     const host = containerRef.current;
     if (!host || !svg) return;
     host.innerHTML = svg;
+    // M2: defense-in-depth — neutralize any clickable links or external image beacons inside rendered SVGs.
+    host.querySelectorAll("a[href], a[xlink\\:href]").forEach((a) => {
+      a.removeAttribute("href");
+      a.removeAttribute("xlink:href");
+      a.removeAttribute("target");
+    });
+    host.querySelectorAll("image[href], image[xlink\\:href]").forEach((img) => {
+      const href = img.getAttribute("href") ?? img.getAttribute("xlink:href") ?? "";
+      if (/^(?:https?:|\/\/)/i.test(href.trim())) img.remove();
+    });
     if (!onSeek) {
       setClickableCount(0);
       return;
@@ -97,7 +107,11 @@ export function MermaidDiagram({ code, onSeek }: { code: string; onSeek?: (sec: 
       node.setAttribute("role", "button");
       node.setAttribute("tabindex", "0");
       node.setAttribute("aria-label", `${node.textContent?.trim() ?? ""} — ${t("artifacts.jumpToAudio")}`);
-      const onClick = () => onSeek(sec);
+      const onClick = (ev: MouseEvent) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        onSeek(sec);
+      };
       const onKey = (ev: KeyboardEvent) => {
         if (ev.key === "Enter" || ev.key === " ") {
           ev.preventDefault();
@@ -125,7 +139,9 @@ export function MermaidDiagram({ code, onSeek }: { code: string; onSeek?: (sec: 
 
   const downloadSvg = () => {
     if (!svg) return;
-    downloadBlob("diagram.svg", new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+    // M2: export the sanitized DOM SVG (stripped of <a href> and external <image> beacons).
+    const cleanSvg = containerRef.current?.innerHTML || svg;
+    downloadBlob("diagram.svg", new Blob([cleanSvg], { type: "image/svg+xml;charset=utf-8" }));
   };
 
   return (
@@ -176,6 +192,8 @@ export function KatexFormula({ latex, display = false }: { latex: string; displa
           throwOnError: false,
           strict: false,
           trust: false,
+          maxSize: 20,
+          maxExpand: 100,
         });
         setHtml(rendered);
       } catch {

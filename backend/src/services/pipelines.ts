@@ -69,6 +69,7 @@ export const pipelineInputSchema = z
             if (!u) return true;
             try {
               const parsed = new URL(u);
+              if (parsed.username || parsed.password) return false;
               return parsed.protocol === "https:" || (parsed.protocol === "http:" && (config.isTest || allowLocalWebhookForTest));
             } catch {
               return false;
@@ -100,18 +101,31 @@ export function preparePipelineForStore(
   if (input.autoSeriesSync) out.autoSeriesSync = input.autoSeriesSync;
   if (input.notifyEmail) out.notifyEmail = input.notifyEmail;
   if (input.webhook) {
-    let secretEnc: string | null = previous?.webhook?.secretEnc ?? null;
-    if (input.webhook.secret !== undefined) {
-      const trimmed = input.webhook.secret.trim();
-      secretEnc = trimmed ? encryptSecret(trimmed, secretAad(userId)) : null;
+    const kind = input.webhook.kind;
+    const cleanUrl = kind === "line" ? "" : input.webhook.url.trim();
+    const cleanTarget = kind === "line" ? (input.webhook.lineTargetId ?? null) : null;
+    // H4: never keep secrets on slack/discord, and only inherit an existing encrypted secret
+    // when both webhook kind and destination (url or LINE targetId) are unchanged.
+    let secretEnc: string | null = null;
+    if (kind === "generic" || kind === "line") {
+      if (input.webhook.secret !== undefined) {
+        const trimmed = input.webhook.secret.trim();
+        secretEnc = trimmed ? encryptSecret(trimmed, secretAad(userId)) : null;
+      } else if (
+        previous?.webhook?.secretEnc &&
+        previous.webhook.kind === kind &&
+        (kind === "line" ? (previous.webhook.lineTargetId ?? null) === cleanTarget : previous.webhook.url === cleanUrl)
+      ) {
+        secretEnc = previous.webhook.secretEnc;
+      }
     }
     out.webhook = {
       enabled: input.webhook.enabled,
-      kind: input.webhook.kind,
+      kind,
       // H3: never keep an arbitrary URL on LINE webhooks (always targets LINE's official push endpoint).
-      url: input.webhook.kind === "line" ? "" : input.webhook.url.trim(),
+      url: cleanUrl,
       secretEnc,
-      lineTargetId: input.webhook.lineTargetId ?? null,
+      lineTargetId: cleanTarget,
     };
   }
   return Object.keys(out).length ? out : null;
@@ -233,10 +247,14 @@ async function sendWebhook(
     },
     { allowLoopback: allowLocalWebhookForTest, allowPrivate: allowLocalWebhookForTest },
   );
-  if (!res.ok) {
-    throw new Error(`Webhook returned HTTP ${res.status}.`);
+  try {
+    if (!res.ok) {
+      throw new Error(`Webhook returned HTTP ${res.status}.`);
+    }
+    return `HTTP ${res.status} (${cfg.kind})`;
+  } finally {
+    await res.body?.cancel().catch(() => undefined);
   }
-  return `HTTP ${res.status} (${cfg.kind})`;
 }
 
 /**
@@ -263,9 +281,17 @@ export async function runMeetingPipeline(
 
   const runId = newId(12);
   const startMs = now();
-  db.query(
-    "INSERT INTO pipeline_runs (id, meeting_id, owner_id, trigger, status, steps_json, created_at) VALUES ($id, $m, $u, $trig, 'running', '[]', $t)",
-  ).run({ id: runId, m: meeting.id, u: owner.id, trig: opts.trigger, t: startMs });
+  try {
+    db.query(
+      "INSERT INTO pipeline_runs (id, meeting_id, owner_id, trigger, status, steps_json, created_at) VALUES ($id, $m, $u, $trig, 'running', '[]', $t)",
+    ).run({ id: runId, m: meeting.id, u: owner.id, trig: opts.trigger, t: startMs });
+  } catch (e) {
+    // L2: partial unique index `pipeline_runs_auto_once` prevents concurrent auto-pipeline double-firing.
+    if (opts.trigger === "auto" && e instanceof Error && e.message.includes("UNIQUE")) {
+      return null;
+    }
+    throw e;
+  }
 
   const summary = opts.summaryId
     ? db
@@ -349,16 +375,32 @@ export async function runMeetingPipeline(
     }
   }
 
-  // 3) Auto Highlight Reel
+  // 3) Auto Highlight Reel (M5: enforce active-reel & per-user concurrency caps on both auto and manual triggers)
   if (cfg.autoHighlights?.enabled) {
     try {
-      const existing = db
+      const activeForMeeting = db
         .query<{ id: string }, { m: string }>(
-          "SELECT id FROM highlight_reels WHERE meeting_id = $m AND status IN ('queued', 'running', 'done') LIMIT 1",
+          "SELECT id FROM highlight_reels WHERE meeting_id = $m AND status IN ('queued', 'running') LIMIT 1",
         )
         .get({ m: meeting.id });
-      if (existing && opts.trigger === "auto") {
-        steps.push({ step: "highlights", status: "skipped", detail: "Highlight reel already exists.", ranAt: now() });
+      const doneForMeeting =
+        opts.trigger === "auto"
+          ? db
+              .query<{ id: string }, { m: string }>(
+                "SELECT id FROM highlight_reels WHERE meeting_id = $m AND status = 'done' LIMIT 1",
+              )
+              .get({ m: meeting.id })
+          : null;
+      const activeForUser =
+        db
+          .query<{ n: number }, { u: string }>(
+            "SELECT COUNT(*) AS n FROM highlight_reels WHERE created_by = $u AND status IN ('queued', 'running')",
+          )
+          .get({ u: owner.id })?.n ?? 0;
+      if (activeForMeeting || doneForMeeting) {
+        steps.push({ step: "highlights", status: "skipped", detail: "Highlight reel already exists or is running.", ranAt: now() });
+      } else if (activeForUser >= 2) {
+        steps.push({ step: "highlights", status: "skipped", detail: "Highlight concurrency limit reached.", ranAt: now() });
       } else {
         const est = highlightEstimatedTokens(meeting.id);
         let hold: number | null = null;
@@ -411,7 +453,7 @@ export async function runMeetingPipeline(
             dailyEmailLimiter.hit(owner.id);
             await sendMail({
               to,
-              subject: `Minutes: ${meeting.title}`,
+              subject: `Minutes: ${meeting.title.replace(/[\r\n\u0000-\u001f]+/g, " ").trim() || "Meeting"}`,
               text: bodyText,
               links: link ? [link] : undefined,
             });

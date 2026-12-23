@@ -3,6 +3,7 @@ import { db, now } from "../db";
 import { newId, parseJson } from "../lib/util";
 import type { GlossaryRow, MeetingRow, SegmentRow, SlideRow, SpeakerHint, SpeakerRow, TranscribeOptions } from "../types";
 import { normalizeTerms } from "../routes/glossaries";
+import { chargeSummary } from "./credits";
 import { chat } from "./llm";
 import { cleanModelOutput } from "./localSummary";
 import { DEFAULT_OPTIONS, getMeeting, touchMeeting } from "./meetings";
@@ -52,6 +53,26 @@ function sampleSlides(slides: SlideRow[], max = MAX_SLIDES_FOR_TERMS): SlideRow[
 /**
  * Extract proper nouns, product/course names, acronyms and short OCR text from
  * captured slides using the configured vision LLM, store them on the slides,
+/** Estimate vision + text tokens for slide OCR term extraction. */
+export function slideVocabularyEstimatedTokens(meetingId: string): { input: number; output: number } {
+  const picked = sampleSlides(listSlides(meetingId));
+  const imageTokens = picked.reduce((sum, s) => sum + slideTokens(s.width, s.height), 0);
+  return { input: imageTokens + 600, output: 1500 };
+}
+
+function sanitizeSlideTerm(raw: string): string | null {
+  // M4: strip XML/control chars so untrusted slide OCR cannot inject prompt directives into vocabulary.
+  const cleaned = raw
+    .replace(/[<>\r\n\u0000-\u001f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length < 2 || cleaned.length > 40) return null;
+  return cleaned;
+}
+
+/**
+ * Use the configured vision-capable LLM to extract proper nouns, acronyms,
+ * project names, and searchable text from slides captured for a meeting,
  * and merge discovered terms into the meeting's ASR vocabulary BEFORE Qwen3-ASR runs.
  */
 export async function extractSlideVocabulary(meeting: MeetingRow): Promise<{ terms: string[]; mergedVocabulary: string }> {
@@ -83,13 +104,15 @@ export async function extractSlideVocabulary(meeting: MeetingRow): Promise<{ ter
       const opts = parseJson<Partial<TranscribeOptions>>(meeting.options, {});
       return { terms: [], mergedVocabulary: opts.vocabulary ?? "" };
     }
+    const begunAt = now();
+    const images = picked.map((s, i) => ({
+      label: `Slide ${i + 1} (id=${s.id})`,
+      data: slideBase64(s),
+      mediaType: "image/jpeg" as const,
+      tokens: slideTokens(s.width, s.height),
+    }));
+    const estInput = images.reduce((sum, im) => sum + im.tokens, 0) + 600;
     try {
-      const images = picked.map((s, i) => ({
-        label: `Slide ${i + 1} (id=${s.id})`,
-        data: slideBase64(s),
-        mediaType: "image/jpeg" as const,
-        tokens: slideTokens(s.width, s.height),
-      }));
       const res = await chat(
         target,
         [
@@ -109,7 +132,7 @@ export async function extractSlideVocabulary(meeting: MeetingRow): Promise<{ ter
   ]
 }
 Rules:
-- Put up to 60 distinct proper nouns, acronyms, English technical words, course/project names, and person names in "terms" (in Taiwan Traditional Chinese where Chinese).
+- Put up to 40 distinct proper nouns, acronyms, English technical words, course/project names, and person names in "terms" (in Taiwan Traditional Chinese where Chinese).
 - Skip generic everyday words.`,
           },
         ],
@@ -121,6 +144,14 @@ Rules:
           sendThink: false,
         },
       );
+      // H2: always settle vision LLM usage even if output fails JSON parsing or contains a secret.
+      chargeSummary(
+        meeting.owner_id,
+        meeting,
+        res.promptTokens ?? estInput,
+        res.outputTokens ?? Math.ceil(res.text.length / 3),
+        begunAt,
+      );
       if (containsSecret(res.text)) return { terms: [], mergedVocabulary: parseJson<Partial<TranscribeOptions>>(meeting.options, {}).vocabulary ?? "" };
       const cleaned = cleanModelOutput(res.text);
       const match = cleaned.match(/\{[\s\S]*\}/);
@@ -130,7 +161,10 @@ Rules:
           slides?: { index?: number; terms?: unknown[]; text?: unknown }[];
         };
         if (Array.isArray(parsed.terms)) {
-          extractedTerms = parsed.terms.filter((x): x is string => typeof x === "string" && x.trim().length >= 2 && x.trim().length <= 60).map((x) => x.trim());
+          extractedTerms = parsed.terms
+            .filter((x): x is string => typeof x === "string")
+            .map(sanitizeSlideTerm)
+            .filter((x): x is string => x !== null);
         }
         if (Array.isArray(parsed.slides)) {
           for (const sl of parsed.slides) {
@@ -138,7 +172,10 @@ Rules:
             const row = idx >= 0 ? picked[idx] : undefined;
             if (!row) continue;
             const sTerms = Array.isArray(sl.terms)
-              ? sl.terms.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim())
+              ? sl.terms
+                  .filter((x): x is string => typeof x === "string")
+                  .map(sanitizeSlideTerm)
+                  .filter((x): x is string => x !== null)
               : [];
             const sText = typeof sl.text === "string" ? sl.text.trim().slice(0, 1000) : "";
             perSlide[row.id] = { terms: sTerms, text: sText };
@@ -153,8 +190,8 @@ Rules:
     }
   }
 
-  // Deduplicate terms
-  const uniqueTerms = normalizeTerms(extractedTerms.join("\n")).split("\n").filter(Boolean).slice(0, 60);
+  // Deduplicate terms (cap at 40)
+  const uniqueTerms = normalizeTerms(extractedTerms.join("\n")).split("\n").filter(Boolean).slice(0, 40);
   let merged = parseJson<Partial<TranscribeOptions>>(meeting.options, {}).vocabulary ?? "";
 
   const t = now();
@@ -381,6 +418,13 @@ export function recordCorrection(
     s: source,
     t: now(),
   });
+  // M5: keep per-user correction history bounded to the newest 2,000 rows.
+  db.query(
+    `DELETE FROM term_corrections
+     WHERE owner_id = $u AND id NOT IN (
+       SELECT id FROM term_corrections WHERE owner_id = $u ORDER BY created_at DESC, id DESC LIMIT 2000
+     )`,
+  ).run({ u: ownerId });
 }
 
 export function recordSegmentDiffCorrection(

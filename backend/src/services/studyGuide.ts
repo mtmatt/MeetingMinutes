@@ -428,9 +428,10 @@ ${sectionPrompt.slice(0, 48_000)}`,
           usage: usage ? JSON.stringify(usage) : null,
           t: now(),
         });
-      if (done.changes && row.hold != null && row.created_by && usage) {
-        const input = usage.input_tokens ?? estimateTokens(JSON.stringify(data));
-        const output = usage.output_tokens ?? estimateTokens(JSON.stringify(data));
+      if (done.changes && row.hold != null && row.created_by) {
+        const est = studyGuideEstimatedTokens(m.id);
+        const input = usage?.input_tokens ?? est.input;
+        const output = usage?.output_tokens ?? estimateTokens(JSON.stringify(data));
         const cost = chargeSummary(row.created_by, m, input, output, row.created_at);
         if (cost != null) db.query("UPDATE study_guides SET charged = $c WHERE id = $id").run({ id: row.id, c: cost });
       }
@@ -446,6 +447,21 @@ ${sectionPrompt.slice(0, 48_000)}`,
   }
   const after = getMeeting(row.meeting_id);
   if (after) touchMeeting(after);
+}
+
+/** H3: abort any running study guides for a meeting being deleted and charge input tokens already sent. */
+export function abortAndChargeStudyGuides(meeting: MeetingRow): number {
+  const rows = db
+    .query<StudyGuideRow, { m: string }>("SELECT * FROM study_guides WHERE meeting_id = $m AND status = 'running'")
+    .all({ m: meeting.id });
+  for (const row of rows) {
+    running.get(row.id)?.abort();
+    if (row.hold != null && row.created_by) {
+      const est = studyGuideEstimatedTokens(meeting.id);
+      chargeSummary(row.created_by, meeting, est.input, 0, row.created_at);
+    }
+  }
+  return rows.length;
 }
 
 // -------------------------------------------------- Genuine Anki .apkg Builder
@@ -548,7 +564,8 @@ function escapeHtml(s: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
-    .replace(/\n/g, "<br>");
+    .replace(/'/g, "&#39;")
+    .replace(/\r?\n/g, "<br>");
 }
 
 /** Convert `$...$` and `$$...$$` to Anki's native MathJax delimiters `\(...\)` and `\[...\]`. */
@@ -559,11 +576,10 @@ function toAnkiMath(s: string): string {
 }
 
 /**
- * Build a genuine, import-ready Anki `.apkg` archive using `bun:sqlite`,
- * embedding real cropped slide JPEG images for slide-linked flashcards.
+ * Build a genuine, import-ready Anki `.apkg` archive entirely in memory using `bun:sqlite`
+ * (`:memory:` + `.serialize()` — no world-readable `/tmp` files), embedding cropped slide JPEGs.
  */
-export function buildAnkiApkg(meeting: MeetingRow, flashcards: StudyFlashcard[]): Uint8Array {
-  const tmpPath = join(tmpdir(), `mm-anki-${newId(12)}.sqlite`);
+export async function buildAnkiApkg(meeting: MeetingRow, flashcards: StudyFlashcard[]): Promise<Uint8Array> {
   const slides = listSlides(meeting.id);
   const slideById = new Map(slides.map((s) => [s.id, s]));
   const mediaEntries: { name: string; data: Uint8Array }[] = [];
@@ -577,14 +593,14 @@ export function buildAnkiApkg(meeting: MeetingRow, flashcards: StudyFlashcard[])
         const idx = String(mediaEntries.length);
         const fileName = `mm_slide_${sl.id}.jpg`;
         mediaMap[idx] = fileName;
-        mediaEntries.push({ name: idx, data: new Uint8Array(readFileSync(slidePath(sl))) });
+        mediaEntries.push({ name: idx, data: await Bun.file(slidePath(sl)).bytes() });
         slideMediaName.set(sl.id, fileName);
       }
     }
   }
 
+  const ankiDb = new Database(":memory:", { strict: true });
   try {
-    const ankiDb = new Database(tmpPath, { create: true, strict: true });
     const createdSec = Math.floor(now() / 1000);
     // H1: deterministic deck/model/note IDs from meeting ID so re-importing updates rather than duplicating cards.
     const stableInt = (seed: string, base: number) => base + (parseInt(sha256(seed).slice(0, 10), 16) % 900_000_000);
@@ -754,8 +770,7 @@ export function buildAnkiApkg(meeting: MeetingRow, flashcards: StudyFlashcard[])
       });
     });
 
-    ankiDb.close();
-    const sqliteBytes = new Uint8Array(readFileSync(tmpPath));
+    const sqliteBytes = new Uint8Array(ankiDb.serialize());
     const mediaBytes = new TextEncoder().encode(JSON.stringify(mediaMap));
     return buildZip([
       { name: "collection.anki2", data: sqliteBytes },
@@ -763,15 +778,22 @@ export function buildAnkiApkg(meeting: MeetingRow, flashcards: StudyFlashcard[])
       ...mediaEntries,
     ]);
   } finally {
-    rmSync(tmpPath, { force: true });
-    rmSync(`${tmpPath}-wal`, { force: true });
-    rmSync(`${tmpPath}-shm`, { force: true });
+    ankiDb.close();
   }
 }
 
 export function buildAnkiTsv(flashcards: StudyFlashcard[]): string {
-  const esc = (s: string) => s.replace(/\t/g, " ").replace(/\r?\n/g, "<br>");
-  return flashcards
-    .map((c) => `${esc(c.front)}\t${esc(c.back)}\t${c.tags.join(" ")}`)
-    .join("\n");
+  // H1: HTML-escape all flashcard fields (via toAnkiMath) so untrusted transcript/slide text
+  // can never inject HTML/scripts into Anki Desktop's WebView, and neutralize leading '#' directives.
+  const escField = (s: string, firstCol = false) => {
+    const safe = toAnkiMath(s).replace(/\t/g, " ");
+    return firstCol && safe.startsWith("#") ? `&num;${safe.slice(1)}` : safe;
+  };
+  const escTag = (t: string) =>
+    escapeHtml(t)
+      .replace(/[\s\t]+/g, "_")
+      .slice(0, 40);
+  const header = "#html:true\n#separator:tab\n";
+  const rows = flashcards.map((c) => `${escField(c.front, true)}\t${escField(c.back)}\t${c.tags.map(escTag).join(" ")}`);
+  return header + rows.join("\n");
 }

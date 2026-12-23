@@ -844,5 +844,14 @@ export const migrations: string[] = [
     finished_at INTEGER
   );
   CREATE INDEX pipeline_runs_meeting ON pipeline_runs(meeting_id, created_at DESC);
+  CREATE UNIQUE INDEX pipeline_runs_auto_once ON pipeline_runs(meeting_id) WHERE trigger = 'auto';
+
+  CREATE TABLE llm_holds (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    hold       INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX llm_holds_user ON llm_holds(user_id, created_at);
   `,
 ];

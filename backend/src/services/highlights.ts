@@ -78,6 +78,8 @@ export function updateHighlightClips(meeting: MeetingRow, reelId: string, clips:
   const row = getHighlightReel(meeting.id, reelId);
   if (!row) return null;
   const maxDur = meeting.duration_sec ?? 7 * 24 * 3600;
+  // L2: only allow slideId values that actually belong to this meeting.
+  const validSlideIds = new Set(listSlides(meeting.id).map((s) => s.id));
   const normalized: HighlightClip[] = clips
     .filter((c) => Number.isFinite(c.startSec) && Number.isFinite(c.endSec) && c.endSec > c.startSec)
     .slice(0, 20)
@@ -95,7 +97,7 @@ export function updateHighlightClips(meeting: MeetingRow, reelId: string, clips:
       quote: c.quote.trim().slice(0, 600),
       label: c.label.trim().slice(0, 80),
       reason: c.reason.trim().slice(0, 240),
-      slideId: c.slideId ?? null,
+      slideId: c.slideId && validSlideIds.has(c.slideId) ? c.slideId : null,
     }));
   db.query("UPDATE highlight_reels SET clips_json = $c WHERE id = $id").run({
     id: row.id,
@@ -106,10 +108,32 @@ export function updateHighlightClips(meeting: MeetingRow, reelId: string, clips:
 }
 
 export function deleteHighlightReel(meeting: MeetingRow, reelId: string): boolean {
+  const row = getHighlightReel(meeting.id, reelId);
+  if (!row) return false;
   running.get(reelId)?.abort();
+  // H3: charge input tokens already sent if canceling a running highlight reel.
+  if (row.status === "running" && row.hold != null && row.created_by) {
+    const est = highlightEstimatedTokens(meeting.id);
+    chargeSummary(row.created_by, meeting, est.input, 0, row.created_at);
+  }
   const res = db.query("DELETE FROM highlight_reels WHERE id = $id AND meeting_id = $m").run({ id: reelId, m: meeting.id });
   if (res.changes) touchMeeting(meeting);
   return res.changes > 0;
+}
+
+/** H3: abort any running highlight reels for a meeting being deleted and charge input tokens already sent. */
+export function abortAndChargeHighlights(meeting: MeetingRow): number {
+  const rows = db
+    .query<HighlightReelRow, { m: string }>("SELECT * FROM highlight_reels WHERE meeting_id = $m AND status = 'running'")
+    .all({ m: meeting.id });
+  for (const row of rows) {
+    running.get(row.id)?.abort();
+    if (row.hold != null && row.created_by) {
+      const est = highlightEstimatedTokens(meeting.id);
+      chargeSummary(row.created_by, meeting, est.input, 0, row.created_at);
+    }
+  }
+  return rows.length;
 }
 
 export function recoverHighlightReels() {
@@ -439,9 +463,10 @@ ${transcriptText}`,
           usage: usage ? JSON.stringify(usage) : null,
           t: now(),
         });
-      if (done.changes && reel.hold != null && reel.created_by && usage) {
-        const input = usage.input_tokens ?? estimateTokens(JSON.stringify(snapped));
-        const output = usage.output_tokens ?? estimateTokens(JSON.stringify(snapped));
+      if (done.changes && reel.hold != null && reel.created_by) {
+        const est = highlightEstimatedTokens(m.id);
+        const input = usage?.input_tokens ?? est.input;
+        const output = usage?.output_tokens ?? estimateTokens(JSON.stringify(snapped));
         const cost = chargeSummary(reel.created_by, m, input, output, reel.created_at);
         if (cost != null) db.query("UPDATE highlight_reels SET charged = $c WHERE id = $id").run({ id: reel.id, c: cost });
       }

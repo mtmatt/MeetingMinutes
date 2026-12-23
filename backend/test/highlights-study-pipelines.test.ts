@@ -4,9 +4,10 @@ import { db } from "../src/db";
 import { extractCorrectionPair } from "../src/services/flywheel";
 import { setHighlightGeneratorForTest, snapClipToSegments } from "../src/services/highlights";
 import { outbox } from "../src/services/mail";
-import { setAllowLocalWebhookForTest } from "../src/services/pipelines";
+import { setAllowLocalWebhookForTest, preparePipelineForStore } from "../src/services/pipelines";
 import { extractDecisions } from "../src/services/series";
-import { buildAnkiApkg, detectEmphasisCues, setStudyGuideGeneratorForTest } from "../src/services/studyGuide";
+import { buildAnkiApkg, buildAnkiTsv, detectEmphasisCues, setStudyGuideGeneratorForTest } from "../src/services/studyGuide";
+import { isForbiddenIp, isLoopbackIp, isPrivateIp } from "../src/services/summarySettings";
 import { BUILTIN_TEMPLATES } from "../src/services/templates";
 import { Client, memberClient, waitFor, worker } from "./helpers";
 
@@ -302,8 +303,8 @@ describe("highlight reels, study guide, Anki .apkg, diagram template & pipelines
     // H1: buildAnkiApkg is deterministic and includes required Anki 26.11 deck fields
     const cards: any[] = [{ id: "card_1", front: "Q1", back: "A1", slideId: null, timestampSec: 1, tags: ["t1"] }];
     const fakeMeeting: any = { id: "m_anki_test", title: "Anki Deck", owner_id: "u1" };
-    const apkg1 = buildAnkiApkg(fakeMeeting, cards);
-    const apkg2 = buildAnkiApkg(fakeMeeting, cards);
+    const apkg1 = await buildAnkiApkg(fakeMeeting, cards);
+    const apkg2 = await buildAnkiApkg(fakeMeeting, cards);
     const latin = Buffer.from(apkg1).toString("latin1");
     expect(latin).toContain('"newToday"');
     expect(latin).toContain('"revToday"');
@@ -313,6 +314,48 @@ describe("highlight reels, study guide, Anki .apkg, diagram template & pipelines
     expect(latin).toContain('"conf":1');
     // Same meeting & card -> identical collection bytes length (deterministic IDs & GUIDs)
     expect(apkg1.length).toBe(apkg2.length);
+
+    // Carbon H1: buildAnkiTsv HTML-escapes untrusted flashcard fields & neutralizes leading '#' directives
+    const tsv = buildAnkiTsv([
+      {
+        id: "xss",
+        front: "#notetype:Evil <script>pycmd('pwn')</script>",
+        back: `<img src=x onerror="alert('x')">`,
+        slideId: null,
+        timestampSec: 0,
+        tags: ["tag<1>"],
+      },
+    ]);
+    expect(tsv.startsWith("#html:true\n#separator:tab\n")).toBe(true);
+    expect(tsv).not.toContain("<script>");
+    expect(tsv).not.toContain("<img ");
+    expect(tsv).toContain("&num;notetype:Evil &lt;script&gt;");
+    expect(tsv).toContain("&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt;");
+
+    // Carbon H4: preparePipelineForStore drops secretEnc when kind or url changes
+    const prevPipe = preparePipelineForStore("u1", {
+      webhook: { enabled: true, kind: "generic", url: "https://partner-a.example/hook", secret: "partner-a-secret" },
+    });
+    expect(prevPipe?.webhook?.secretEnc).toBeTruthy();
+    const changedUrl = preparePipelineForStore(
+      "u1",
+      { webhook: { enabled: true, kind: "generic", url: "https://partner-b.example/hook" } },
+      prevPipe,
+    );
+    expect(changedUrl?.webhook?.secretEnc).toBeNull();
+    const changedKind = preparePipelineForStore(
+      "u1",
+      { webhook: { enabled: true, kind: "line", url: "", lineTargetId: "U123" } },
+      prevPipe,
+    );
+    expect(changedKind?.webhook?.secretEnc).toBeNull();
+
+    // Carbon M1: IPv6 NAT64 / SIIT / 6to4 / multicast SSRF bypasses are blocked
+    expect(isForbiddenIp("64:ff9b::a9fe:a9fe")).toBe(true);
+    expect(isPrivateIp("64:ff9b::10.0.0.1")).toBe(true);
+    expect(isLoopbackIp("::ffff:0:127.0.0.1")).toBe(true);
+    expect(isLoopbackIp("2002:7f00:0001::1")).toBe(true);
+    expect(isForbiddenIp("ff02::1")).toBe(true);
 
     // H8: snapClipToSegments does not grab adjacent segment 0-30 when asked for 30-42
     const segs: any[] = [

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { CreditsError, availableCredits, insufficient, rates, requireSummaryCredits, requireTranscriptionCredits, summaryEstimate, tokensHold } from "../services/credits";
+import { CreditsError, availableCredits, createLlmHold, insufficient, rates, releaseLlmHold, requireSummaryCredits, requireTranscriptionCredits, summaryEstimate, tokensHold } from "../services/credits";
 import { activeRefinement, enqueueRefinement, refineAvailable, reviewRefinement, undoRefinement } from "../services/refine";
 import { estimateTokens } from "../services/localSummary";
 import { existsSync, statSync } from "node:fs";
@@ -44,11 +44,11 @@ import { JSON_LIMIT_BYTES, TEXT_JSON_LIMIT_BYTES, body, readBytes } from "./vali
 import { serveFile } from "../lib/serveFile";
 import { HTTPException } from "hono/http-exception";
 import { SLIDE_LIMITS, SlideError, addSlide, deleteSlide, getSlide, listSlides, slidePath, slidePublic } from "../services/slides";
-import { alignSpeakerHints, extractSlideVocabulary, recordSegmentDiffCorrection, saveSpeakerHints } from "../services/flywheel";
-import { activeHighlightReel, deleteHighlightReel, enqueueHighlightReel, highlightEstimatedTokens, highlightPublic, listHighlightReels, updateHighlightClips } from "../services/highlights";
+import { alignSpeakerHints, extractSlideVocabulary, recordSegmentDiffCorrection, saveSpeakerHints, slideVocabularyEstimatedTokens } from "../services/flywheel";
+import { abortAndChargeHighlights, activeHighlightReel, deleteHighlightReel, enqueueHighlightReel, getHighlightReel, highlightEstimatedTokens, highlightPublic, listHighlightReels, updateHighlightClips } from "../services/highlights";
 import { listPipelineRuns, pipelineInputSchema, preparePipelineForStore, runMeetingPipeline } from "../services/pipelines";
 import { assignMeetingToSeries, getOwnedSeries, syncMeetingToSeries } from "../services/series";
-import { activeStudyGuide, buildAnkiApkg, buildAnkiTsv, enqueueStudyGuide, latestStudyGuide, studyGuideEstimatedTokens, studyGuidePublic } from "../services/studyGuide";
+import { abortAndChargeStudyGuides, activeStudyGuide, buildAnkiApkg, buildAnkiTsv, enqueueStudyGuide, latestStudyGuide, studyGuideEstimatedTokens, studyGuidePublic } from "../services/studyGuide";
 import { parseJson } from "../lib/util";
 import type { PipelineConfig } from "../types";
 
@@ -61,6 +61,8 @@ const actionItemsLimiter = new RateLimiter(60, 60_000);
 const todoistImportLimiter = new RateLimiter(20, 15 * 60_000);
 const aiStudioLimiter = new RateLimiter(12, 15 * 60_000);
 const pipelineRunLimiter = new RateLimiter(10, 15 * 60_000);
+const speakerHintsLimiter = new RateLimiter(30, 15 * 60_000);
+const ankiExportLimiter = new RateLimiter(10, 60_000);
 
 function checkActionLimit(limiter: RateLimiter, key: string, message: string) {
   const retry = limiter.check(key);
@@ -348,18 +350,46 @@ meetingRoutes.post("/:id/upload/complete", async (c) => {
     if (size !== m.media_size || m.media_received !== m.media_size) {
       return c.json({ error: "Upload incomplete.", code: "incomplete", received: size }, 409);
     }
-    // C1: verify transcription credits BEFORE triggering any LLM slide extraction.
+    // C1 & H2: verify and persist transcription credit hold synchronously BEFORE any async Vision LLM call
+    // so concurrent requests cannot race against the same prepaid balance during the up-to-20s OCR wait.
     const hold = requireTranscriptionCredits(user, m.declared_sec, m.id);
-    // Flywheel: if slides were captured before upload completed, extract key technical terms
-    // and inject them into the ASR vocabulary before queuing transcription (best effort).
-    if (listSlides(m.id).length > 0) {
-      await extractSlideVocabulary(m).catch(() => undefined);
+    const txHoldId = createLlmHold(user.id, hold);
+    try {
+      // Flywheel: if slides were captured before upload completed, extract key technical terms
+      // and inject them into the ASR vocabulary before queuing transcription (best effort, credit- & rate-checked).
+      if (listSlides(m.id).length > 0 && aiStudioLimiter.check(user.id) <= 0) {
+        const ocrEst = slideVocabularyEstimatedTokens(m.id);
+        let ocrHoldId: string | null = null;
+        let canOcr = true;
+        try {
+          const ocrHold = tokensHold(user, ocrEst.input, ocrEst.output);
+          ocrHoldId = createLlmHold(user.id, ocrHold);
+        } catch (e) {
+          if (e instanceof CreditsError) canOcr = false;
+          else throw e;
+        }
+        if (canOcr) {
+          aiStudioLimiter.hit(user.id);
+          try {
+            await extractSlideVocabulary(m).catch(() => undefined);
+          } finally {
+            releaseLlmHold(ocrHoldId);
+          }
+        }
+      }
+      // M1: handle meeting deleted while slide extraction ran.
+      const fresh = getOwnedMeeting(m.id, user.id);
+      if (!fresh) httpError(404, "Meeting not found.", "not_found");
+      // Swap transient hold for the durable jobs.hold atomically.
+      db.transaction(() => {
+        releaseLlmHold(txHoldId);
+        enqueueTranscription(fresh, hold);
+      })();
+      return c.json({ meeting: meetingSummary(getOwnedMeeting(fresh.id, user.id)!) });
+    } catch (e) {
+      releaseLlmHold(txHoldId);
+      throw e;
     }
-    // M1: handle meeting deleted while slide extraction ran.
-    const fresh = getOwnedMeeting(m.id, user.id);
-    if (!fresh) httpError(404, "Meeting not found.", "not_found");
-    enqueueTranscription(fresh, hold);
-    return c.json({ meeting: meetingSummary(getOwnedMeeting(fresh.id, user.id)!) });
   });
 });
 
@@ -502,13 +532,21 @@ meetingRoutes.delete("/:id", async (c) => {
   const activeJob = db
     .query<{ id: string }, { m: string }>("SELECT id FROM jobs WHERE meeting_id = $m AND status IN ('queued', 'running') LIMIT 1")
     .get({ m: m.id });
-  if (running.length > 0 || activeJob) {
+  const activeHl = db
+    .query<{ id: string }, { m: string }>("SELECT id FROM highlight_reels WHERE meeting_id = $m AND status = 'running' LIMIT 1")
+    .get({ m: m.id });
+  const activeSg = db
+    .query<{ id: string }, { m: string }>("SELECT id FROM study_guides WHERE meeting_id = $m AND status = 'running' LIMIT 1")
+    .get({ m: m.id });
+  if (running.length > 0 || activeJob || activeHl || activeSg) {
     checkActionLimit(cancelActiveLimiter, c.get("user").id, "Too many active cancellations in a short time. Try again later.");
   }
   for (const s of running) {
     chargeCanceledRunningSummary(m, s);
     cancelSummary(s.id);
   }
+  abortAndChargeHighlights(m);
+  abortAndChargeStudyGuides(m);
   await deleteMeeting(m);
   return c.json({ ok: true });
 });
@@ -1028,6 +1066,7 @@ meetingRoutes.post("/:id/summaries/:sid/todoist", async (c) => {
 
 meetingRoutes.post("/:id/speaker-hints", async (c) => {
   const m = owned(c, c.req.param("id"));
+  checkActionLimit(speakerHintsLimiter, c.get("user").id, "Too many speaker-hint updates. Try again shortly.");
   const v = await body(
     c,
     z.object({
@@ -1048,16 +1087,23 @@ meetingRoutes.post("/:id/slides/extract-terms", async (c) => {
   const user = c.get("user");
   const m = owned(c, c.req.param("id"));
   checkActionLimit(aiStudioLimiter, user.id, "Too many slide extraction requests. Try again shortly.");
+  const est = slideVocabularyEstimatedTokens(m.id);
+  let holdId: string | null = null;
   try {
-    tokensHold(user, Math.min(8, listSlides(m.id).length) * 1200 + 1000, 1500);
+    const hold = tokensHold(user, est.input, est.output);
+    holdId = createLlmHold(user.id, hold);
   } catch (e) {
     if (e instanceof CreditsError) insufficient(e, "summary");
     throw e;
   }
-  const result = await extractSlideVocabulary(m);
-  const fresh = getOwnedMeeting(m.id, user.id);
-  if (!fresh) httpError(404, "Meeting not found.", "not_found");
-  return c.json({ ...result, meeting: meetingDetail(fresh) });
+  try {
+    const result = await extractSlideVocabulary(m);
+    const fresh = getOwnedMeeting(m.id, user.id);
+    if (!fresh) httpError(404, "Meeting not found.", "not_found");
+    return c.json({ ...result, meeting: meetingDetail(fresh) });
+  } finally {
+    releaseLlmHold(holdId);
+  }
 });
 
 // --------------------------------------------------- verbatim highlight reels
@@ -1120,6 +1166,11 @@ meetingRoutes.patch("/:id/highlights/:rid", async (c) => {
 
 meetingRoutes.delete("/:id/highlights/:rid", (c) => {
   const m = owned(c, c.req.param("id"));
+  const existing = getHighlightReel(m.id, c.req.param("rid"));
+  if (!existing) httpError(404, "Highlight reel not found.", "not_found");
+  if (existing.status === "running") {
+    checkActionLimit(cancelActiveLimiter, c.get("user").id, "Too many active cancellations in a short time. Try again later.");
+  }
   if (!deleteHighlightReel(m, c.req.param("rid"))) httpError(404, "Highlight reel not found.", "not_found");
   return c.json({ ok: true });
 });
@@ -1154,15 +1205,16 @@ meetingRoutes.post("/:id/study-guide", (c) => {
   return c.json({ studyGuide: studyGuidePublic(guide) }, 201);
 });
 
-meetingRoutes.get("/:id/study-guide/anki.apkg", (c) => {
+meetingRoutes.get("/:id/study-guide/anki.apkg", async (c) => {
   const m = owned(c, c.req.param("id"));
+  checkActionLimit(ankiExportLimiter, c.get("user").id, "Too many Anki export requests. Try again shortly.");
   const guide = latestStudyGuide(m.id);
   if (!guide || guide.status !== "done" || guide.flashcards.length === 0) {
     httpError(404, "Generate a study guide with flashcards first.", "not_found");
   }
-  const apkg = buildAnkiApkg(m, guide.flashcards);
+  const apkg = await buildAnkiApkg(m, guide.flashcards);
   const safeTitle = m.title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim() || "study-deck";
-  return new Response(Buffer.from(apkg), {
+  return new Response(new Uint8Array(apkg), {
     headers: {
       "Content-Type": "application/octet-stream",
       "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`${safeTitle}.apkg`)}`,

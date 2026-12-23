@@ -4,7 +4,7 @@ import { requireUser } from "../auth/middleware";
 import { RateLimiter } from "../auth/ratelimit";
 import { db, now } from "../db";
 import { httpError, newId, sha256 } from "../lib/util";
-import { CreditsError, insufficient, tokensHold } from "../services/credits";
+import { CreditsError, createLlmHold, insufficient, releaseLlmHold, tokensHold } from "../services/credits";
 import { getOwnedMeeting } from "../services/meetings";
 import {
   MAX_SERIES_PER_USER,
@@ -27,6 +27,8 @@ export const seriesRoutes = new Hono<AppEnv>();
 seriesRoutes.use(requireUser);
 
 const seriesLlmLimiter = new RateLimiter(12, 15 * 60_000);
+const seriesWriteLimiter = new RateLimiter(60, 15 * 60_000);
+const MAX_COMMITMENTS_PER_SERIES = 500;
 
 function ownedSeries(userId: string, id: string): SeriesRow {
   const s = getOwnedSeries(id, userId);
@@ -147,27 +149,41 @@ seriesRoutes.post("/:id/sync", async (c) => {
         )
         .get({ s: s.id, u: user.id });
   if (!target) httpError(404, "No ready meeting found in this series to sync.", "not_found");
+  let holdId: string | null = null;
   if (v.useLlm) {
     const retry = seriesLlmLimiter.check(user.id);
     if (retry > 0) httpError(429, "Too many series sync requests. Try again shortly.", "rate_limited", { retryAfter: retry });
     try {
-      tokensHold(user, 6000, 1500);
+      const hold = tokensHold(user, 6000, 1500);
+      holdId = createLlmHold(user.id, hold);
     } catch (e) {
       if (e instanceof CreditsError) insufficient(e, "summary");
       throw e;
     }
     seriesLlmLimiter.hit(user.id);
   }
-  const result = await syncMeetingToSeries(target, {
-    useLlm: v.useLlm,
-    autoCompleteTodoist: v.autoCompleteTodoist,
-  });
-  return c.json({ result, series: seriesDetail(ownedSeries(user.id, s.id)) });
+  try {
+    const result = await syncMeetingToSeries(target, {
+      useLlm: v.useLlm,
+      autoCompleteTodoist: v.autoCompleteTodoist,
+    });
+    return c.json({ result, series: seriesDetail(ownedSeries(user.id, s.id)) });
+  } finally {
+    releaseLlmHold(holdId);
+  }
 });
 
 seriesRoutes.post("/:id/commitments", async (c) => {
   const user = c.get("user");
+  const retry = seriesWriteLimiter.check(user.id);
+  if (retry > 0) httpError(429, "Too many commitment updates. Try again shortly.", "rate_limited", { retryAfter: retry });
   const s = ownedSeries(user.id, c.req.param("id"));
+  const existingCount =
+    db.query<{ n: number }, { s: string }>("SELECT COUNT(*) AS n FROM series_commitments WHERE series_id = $s").get({ s: s.id })?.n ?? 0;
+  if (existingCount >= MAX_COMMITMENTS_PER_SERIES) {
+    httpError(409, `A series can hold at most ${MAX_COMMITMENTS_PER_SERIES} commitments.`, "limit_reached");
+  }
+  seriesWriteLimiter.hit(user.id);
   const v = await body(
     c,
     z.object({
@@ -276,24 +292,30 @@ seriesRoutes.post("/:id/briefing", async (c) => {
   const s = ownedSeries(user.id, c.req.param("id"));
   const retry = seriesLlmLimiter.check(user.id);
   if (retry > 0) httpError(429, "Too many briefing requests. Try again shortly.", "rate_limited", { retryAfter: retry });
+  let holdId: string | null = null;
   try {
-    tokensHold(user, 4000, 1500);
+    const hold = tokensHold(user, 4000, 1500);
+    holdId = createLlmHold(user.id, hold);
   } catch (e) {
     if (e instanceof CreditsError) insufficient(e, "summary");
     throw e;
   }
   seriesLlmLimiter.hit(user.id);
-  const briefing = await generateSeriesBriefing(s, user);
-  const fresh = getOwnedSeries(s.id, user.id);
-  if (!fresh) httpError(404, "Series not found.", "not_found");
-  return c.json({
-    briefing: {
-      id: briefing.id,
-      seriesId: briefing.series_id,
-      content: briefing.content,
-      model: briefing.model,
-      createdAt: briefing.created_at,
-    },
-    series: seriesDetail(fresh),
-  });
+  try {
+    const briefing = await generateSeriesBriefing(s, user);
+    const fresh = getOwnedSeries(s.id, user.id);
+    if (!fresh) httpError(404, "Series not found.", "not_found");
+    return c.json({
+      briefing: {
+        id: briefing.id,
+        seriesId: briefing.series_id,
+        content: briefing.content,
+        model: briefing.model,
+        createdAt: briefing.created_at,
+      },
+      series: seriesDetail(fresh),
+    });
+  } finally {
+    releaseLlmHold(holdId);
+  }
 });
