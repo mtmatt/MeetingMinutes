@@ -3,8 +3,10 @@ import { AlertCircle, AlertTriangle, AudioLines, ChevronRight, Coins, Download, 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { useBlocker, useNavigate, useSearchParams } from "react-router";
 import { ApiError, api, uploadFile } from "../api/client";
-import type { Preset, Script, SummaryRequest, TranscribeOptions } from "../api/types";
+import type { PipelineConfigInput, Preset, Script, SpeakerHint, SummaryRequest, TranscribeOptions } from "../api/types";
+import { PipelineEditor, toPipelineInput } from "../components/PipelineEditor";
 import { PresetBar, usePresets } from "../components/Presets";
+import { useSeriesList } from "./Series";
 import { DataFlowNote, SummaryComposer, defaultOutputLanguage, normalizeRequest, useTemplates } from "../components/SummaryComposer";
 import { useI18n, type TFn, type TKey } from "../i18n";
 import { bytes, clock, fromLocalInput, monthDay, time, toLocalInput } from "../lib/format";
@@ -124,6 +126,13 @@ export function UploadPage() {
   });
   const [error, setError] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showPipeline, setShowPipeline] = useState(false);
+  const [seriesId, setSeriesId] = useState<string | null>(null);
+  const [pipeline, setPipeline] = useState<PipelineConfigInput>({});
+  const [pipelineHasSecret, setPipelineHasSecret] = useState(false);
+  const [recordedHints, setRecordedHints] = useState<SpeakerHint[]>([]);
+  const seriesQ = useSeriesList();
+  const seriesList = seriesQ.data?.series ?? [];
   // The preset whose settings fill the form (null: none chosen).
   const [presetId, setPresetId] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
@@ -184,6 +193,7 @@ export function UploadPage() {
     setFile(f);
     setRecording(null);
     setRecordedSlides([]);
+    setRecordedHints([]);
     setRemovedSlides(new Set());
     if (!titleTouched) setTitle(titleFromFile(f.name));
     if (f.lastModified) setOccurredAt(toLocalInput(f.lastModified));
@@ -311,6 +321,7 @@ export function UploadPage() {
       setFailure(limit != null && r.file.size > limit ? { kind: "too-large", size: r.file.size, limit } : null);
       setRecording({ id: whole.recordingId, durationMs: r.durationMs, whole, cuts });
       setRecordedSlides(r.slides);
+      setRecordedHints(r.speakerHints ?? []);
       setFile(r.file);
       return true;
     },
@@ -361,7 +372,18 @@ export function UploadPage() {
     [language, speakerMode, exact, range, vocabulary, script, refine, refineInfo?.available, exportSpeakers],
   );
 
-  const presetValue: PresetValue = useMemo(() => ({ options, summary: autoSummary ? summary : null }), [options, autoSummary, summary]);
+  const hasPipeline = !!(
+    pipeline.autoTodoist?.enabled ||
+    pipeline.autoSeriesSync?.enabled ||
+    pipeline.autoHighlights?.enabled ||
+    (pipeline.notifyEmail?.enabled && (pipeline.notifyEmail.recipients?.length ?? 0) > 0) ||
+    pipeline.webhook?.enabled
+  );
+
+  const presetValue: PresetValue = useMemo(
+    () => ({ options, summary: autoSummary ? summary : null, pipeline: hasPipeline ? pipeline : null }),
+    [options, autoSummary, summary, hasPipeline, pipeline],
+  );
 
   /** Fill the form from a preset (null: keep the settings, stop following a preset). */
   const applyPreset = useCallback((p: Preset | null) => {
@@ -384,6 +406,13 @@ export function UploadPage() {
     if (o.exportSpeakers != null) chooseExportSpeakers(o.exportSpeakers);
     setAutoSummary(!!p.summary);
     if (p.summary) setSummary(p.summary);
+    if (p.pipeline) {
+      setPipeline(toPipelineInput(p.pipeline));
+      setPipelineHasSecret(!!p.pipeline.webhook?.hasSecret);
+    } else {
+      setPipeline({});
+      setPipelineHasSecret(false);
+    }
   }, [chooseExportSpeakers]);
 
   // The default preset fills the form when the page opens.
@@ -476,6 +505,10 @@ export function UploadPage() {
           file: { name: file.name, size: file.size, type: file.type },
           options,
           summary: autoSummary && summary.prompt.trim() ? normalizeRequest(summary, templates?.templates ?? []) : null,
+          seriesId,
+          pipeline: hasPipeline ? pipeline : null,
+          presetId: presetId ?? undefined,
+          speakerHints: recordedHints.length ? recordedHints : undefined,
           // So a prepaid account's minutes are checked before anything is sent.
           durationSec: mediaDuration != null && mediaDuration > 0 ? mediaDuration : null,
         });
@@ -778,6 +811,27 @@ export function UploadPage() {
               <input id="date" className="input" type="datetime-local" value={occurredAt} onChange={(e) => setOccurredAt(e.target.value)} />
             </div>
           </div>
+          {seriesList.length > 0 && (
+            <div className="field" style={{ marginTop: 12 }}>
+              <label htmlFor="series-select">
+                {t("series.assignLabel")} <span className="faint">· {t("common.optional")}</span>
+              </label>
+              <select
+                id="series-select"
+                className="select"
+                value={seriesId ?? ""}
+                onChange={(e) => setSeriesId(e.target.value || null)}
+              >
+                <option value="">{t("series.assignNone")}</option>
+                {seriesList.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              <span className="field-hint">{t("series.assignHint")}</span>
+            </div>
+          )}
         </Step>
 
         <Step n="3" title={t("upload.step4")}>
@@ -799,6 +853,20 @@ export function UploadPage() {
           {autoSummary ? <SummaryComposer value={summary} onChange={setSummary} /> : <p className="muted">{t("upload.noAutoSummary")}</p>}
           {/* Also without a summary: a transcription API receives the speech either way. */}
           <DataFlowNote />
+          <div className="upload-pipeline-box">
+            <button type="button" className="advanced-toggle" aria-expanded={showPipeline} onClick={() => setShowPipeline((v) => !v)}>
+              <span className="advanced-title">
+                <ChevronRight />
+                {t("pipeline.uploadTitle")}
+              </span>
+              <span className="advanced-summary">{hasPipeline ? t("pipeline.uploadConfigured") : t("pipeline.uploadOptional")}</span>
+            </button>
+            {showPipeline && (
+              <div className="advanced-body">
+                <PipelineEditor value={pipeline} hasStoredSecret={pipelineHasSecret} onChange={setPipeline} />
+              </div>
+            )}
+          </div>
         </Step>
 
         <section className="advanced">

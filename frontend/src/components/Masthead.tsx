@@ -1,4 +1,4 @@
-import { AudioLines, BarChart3, ChevronDown, CircleHelp, Megaphone, Clock, Coins, FileText, Languages, Library, LogOut, Mic, Monitor, Moon, Plus, Settings, Shield, Sun, Upload, BookA } from "lucide-react";
+import { AudioLines, BarChart3, ChevronDown, CircleHelp, FolderKanban, Megaphone, Clock, Coins, FileText, Languages, Library, LogOut, Mic, Monitor, Moon, Plus, Settings, Shield, Sun, Upload, BookA } from "lucide-react";
 import { NavLink, useNavigate } from "react-router";
 import { api } from "../api/client";
 import { useAnnouncements } from "../lib/announcements";
@@ -56,6 +56,7 @@ export function Masthead() {
           <NavLink to="/" end>
             {t("nav.library")}
           </NavLink>
+          <NavLink to="/series">{t("nav.series")}</NavLink>
           <NavLink to="/templates">{t("nav.templates")}</NavLink>
           <NavLink to="/glossaries">{t("nav.glossaries")}</NavLink>
           <NavLink to="/voices">{t("nav.voices")}</NavLink>
@@ -132,6 +133,9 @@ export function Masthead() {
                 <div className="mobile-only">
                   <NavLink className="menu-item" to="/" end onClick={close}>
                     <Library /> {t("nav.library")}
+                  </NavLink>
+                  <NavLink className="menu-item" to="/series" onClick={close}>
+                    <FolderKanban /> {t("nav.series")}
                   </NavLink>
                   <NavLink className="menu-item" to="/templates" onClick={close}>
                     <FileText /> {t("nav.templates")}

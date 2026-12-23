@@ -3,8 +3,9 @@ import { z } from "zod";
 import { requireUser } from "../auth/middleware";
 import { db, now } from "../db";
 import { httpError, newId } from "../lib/util";
+import { acceptGlossarySuggestion, dismissGlossarySuggestion, listGlossarySuggestions } from "../services/flywheel";
 import type { AppEnv, GlossaryRow } from "../types";
-import { body } from "./validate";
+import { SMALL_JSON_LIMIT_BYTES, body } from "./validate";
 
 /**
  * A person's lists of terms (names, products, acronyms): kept here, added to
@@ -80,6 +81,40 @@ glossaryRoutes.put("/:id", async (c) => {
   const v = await body(c, input);
   db.query("UPDATE glossaries SET name = $name, terms = $terms, updated_at = $t WHERE id = $id").run({ id: g.id, name: v.name, terms: v.terms, t: now() });
   return c.json({ glossary: publicGlossary(owned(user.id, g.id)) });
+});
+
+glossaryRoutes.get("/suggestions", (c) => {
+  return c.json({ suggestions: listGlossarySuggestions(c.get("user").id) });
+});
+
+glossaryRoutes.post("/suggestions/accept", async (c) => {
+  const user = c.get("user");
+  const v = await body(
+    c,
+    z.object({
+      terms: z.array(z.string().trim().min(1).max(60)).min(1).max(50),
+      glossaryId: z.string().min(1).max(64).optional(),
+      newGlossaryName: z.string().trim().min(1).max(80).optional(),
+    }),
+    SMALL_JSON_LIMIT_BYTES,
+  );
+  if (!v.glossaryId) {
+    const count = db.query<{ n: number }, { u: string }>("SELECT COUNT(*) AS n FROM glossaries WHERE owner_id = $u").get({ u: user.id })?.n ?? 0;
+    if (count >= MAX_LISTS) httpError(409, `You can keep at most ${MAX_LISTS} lists.`, "limit");
+  }
+  try {
+    const g = acceptGlossarySuggestion(user.id, v.terms, { glossaryId: v.glossaryId, newGlossaryName: v.newGlossaryName });
+    return c.json({ glossary: publicGlossary(g), suggestions: listGlossarySuggestions(user.id) });
+  } catch (e) {
+    httpError(400, e instanceof Error ? e.message : "Could not add terms.", "invalid_input");
+  }
+});
+
+glossaryRoutes.post("/suggestions/dismiss", async (c) => {
+  const user = c.get("user");
+  const v = await body(c, z.object({ term: z.string().trim().min(1).max(60) }), SMALL_JSON_LIMIT_BYTES);
+  dismissGlossarySuggestion(user.id, v.term);
+  return c.json({ suggestions: listGlossarySuggestions(user.id) });
 });
 
 glossaryRoutes.delete("/:id", (c) => {

@@ -1,5 +1,5 @@
 import { db, now } from "../db";
-import { httpError } from "../lib/util";
+import { httpError, newId } from "../lib/util";
 import type { UserRow } from "../types";
 import { billingSettings, type Rates } from "./billingSettings";
 
@@ -84,7 +84,47 @@ export function heldCredits(userId: string, exceptMeeting?: string, begunBy = Nu
         "SELECT SUM(hold) AS n FROM refinements WHERE created_by = $u AND status IN ('queued', 'running') AND hold IS NOT NULL AND created_at <= $b",
       )
       .get({ u: userId, b: begunBy })?.n ?? 0;
-  return jobs + summaries + refinements;
+  const highlights =
+    db
+      .query<{ n: number | null }, { u: string; b: number }>(
+        "SELECT SUM(hold) AS n FROM highlight_reels WHERE created_by = $u AND status IN ('queued', 'running') AND hold IS NOT NULL AND created_at <= $b",
+      )
+      .get({ u: userId, b: begunBy })?.n ?? 0;
+  const studyGuides =
+    db
+      .query<{ n: number | null }, { u: string; b: number }>(
+        "SELECT SUM(hold) AS n FROM study_guides WHERE created_by = $u AND status IN ('queued', 'running') AND hold IS NOT NULL AND created_at <= $b",
+      )
+      .get({ u: userId, b: begunBy })?.n ?? 0;
+  const llmHolds =
+    db
+      .query<{ n: number | null }, { u: string; b: number }>(
+        "SELECT SUM(hold) AS n FROM llm_holds WHERE user_id = $u AND created_at <= $b",
+      )
+      .get({ u: userId, b: begunBy })?.n ?? 0;
+  return jobs + summaries + refinements + highlights + studyGuides + llmHolds;
+}
+
+/** Persist a transient credit hold in SQLite for synchronous/in-flight LLM calls (slide OCR, series sync/briefing). */
+export function createLlmHold(userId: string, hold: number | null): string | null {
+  if (hold == null || hold <= 0) return null;
+  const id = newId(12);
+  db.query("INSERT INTO llm_holds (id, user_id, hold, created_at) VALUES ($id, $u, $h, $t)").run({
+    id,
+    u: userId,
+    h: hold,
+    t: now(),
+  });
+  return id;
+}
+
+export function releaseLlmHold(id: string | null): void {
+  if (!id) return;
+  db.query("DELETE FROM llm_holds WHERE id = $id").run({ id });
+}
+
+export function clearStaleLlmHolds(): void {
+  db.query("DELETE FROM llm_holds").run();
 }
 
 export function balanceOf(userId: string): number {
@@ -523,7 +563,7 @@ export function chargeTranscription(ownerId: string, meeting: { id: string; titl
 }
 
 /** A finished summary, charged by the tokens the model reported (in the completing transaction). */
-export function chargeSummary(userId: string, meeting: { id: string; title: string }, inputTokens: number, outputTokens: number, begunAt: number): number | null {
+export function chargeSummary(userId: string, meeting: { id: string | null; title: string }, inputTokens: number, outputTokens: number, begunAt: number): number | null {
   if (!prepaid(userId)) return null;
   const cost = summaryCost(inputTokens, outputTokens);
   if (cost <= 0) return null;

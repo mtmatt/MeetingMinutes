@@ -33,6 +33,12 @@ import { enqueueCompactions } from "./mediaCompaction";
 import { archiveUsage } from "./usage";
 import { activeRefinement, enqueueRefinementAfterTranscription, latestRefinement, refineAvailable } from "./refine";
 import { LOCAL_PROFILE, effectiveSettings, fallbackDelaySec } from "./workerProfiles";
+import { alignSpeakerHints } from "./flywheel";
+import { listHighlightReels } from "./highlights";
+import { listPipelineRuns, publicPipeline } from "./pipelines";
+import { suggestSeriesForMeeting } from "./series";
+import { latestStudyGuide } from "./studyGuide";
+import type { PipelineConfig, SpeakerHint } from "../types";
 
 export const SPEAKER_COLORS = 10;
 
@@ -269,6 +275,9 @@ export function meetingSummary(m: MeetingRow) {
     )
     .get({ m: m.id })?.text;
   const options = meetingOptions(m);
+  const seriesName = m.series_id
+    ? (db.query<{ name: string }, { id: string }>("SELECT name FROM series WHERE id = $id").get({ id: m.series_id })?.name ?? null)
+    : null;
   return {
     id: m.id,
     title: m.title,
@@ -295,6 +304,8 @@ export function meetingSummary(m: MeetingRow) {
     options,
     speakerCount,
     diarization: parseJson<DiarizationOutcome | null>(m.diarization, null),
+    seriesId: m.series_id ?? null,
+    seriesName,
     preview: preview ? preview.slice(0, 220) : null,
     summaryExcerpt: latestDone?.content ? summaryExcerpt(latestDone.content) : null,
     latestSummary: latest ? { id: latest.id, status: latest.status, createdAt: latest.created_at } : null,
@@ -356,6 +367,13 @@ export function meetingDetail(m: MeetingRow) {
     /** What was on screen, picked in the uploader's browser, in order. */
     slides: listSlides(m.id).map(slidePublic),
     summaries: summaries.map(summaryPublic),
+    slideVocabulary: parseJson<string[]>(m.slide_vocabulary ?? null, []),
+    speakerHints: parseJson<SpeakerHint[]>(m.speaker_hints ?? null, []),
+    pipeline: publicPipeline(parseJson<PipelineConfig | null>(m.pipeline ?? null, null)),
+    pipelineRuns: listPipelineRuns(m.id),
+    highlightReels: listHighlightReels(m.id),
+    studyGuide: latestStudyGuide(m.id),
+    seriesSuggestion: m.status === "ready" ? suggestSeriesForMeeting(m) : null,
   };
 }
 
@@ -652,6 +670,8 @@ export function completeJob(jobId: string, workerId: string, result: TranscriptR
   if (m) {
     // Name the people whose voices are known before anything (a summary) uses the names.
     announceSummaryChanges(m, db.transaction(() => identifySpeakers(m))());
+    // Also align any on-screen speaker hints captured during online meeting recording (and enroll their voiceprints).
+    alignSpeakerHints(m);
     touchMeeting(m);
     const auto = parseJson<SummaryRequest | null>(m.auto_summary, null);
     // Auto-summarise only once: the first successful transcription.

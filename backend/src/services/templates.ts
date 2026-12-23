@@ -121,20 +121,45 @@ ${SHARED_RULES}`,
   {
     id: "builtin-lecture",
     name: "Lecture / study notes",
-    description: "For talks, trainings and lectures: concepts, definitions, examples and review questions.",
+    description: "For talks, trainings and lectures: concepts, LaTeX formulas, exam cues and review questions.",
     body: `Turn this talk or lecture into study notes.
 
 ## Overview
 Two or three sentences on what the session covered.
 
 ## Key concepts
-For each concept: a clear definition, how it was explained, and any examples, formulas or code mentioned.
+For each concept: a clear definition, how it was explained, and any examples, formulas (write inline math as $...$ and display equations as $$...$$) or code mentioned.
+
+## Exam & emphasis cues
+Highlight anything the speaker explicitly flagged as important, tricky, or likely to appear on an exam, with [hh:mm:ss].
 
 ## Q&A
 Questions from the audience and the answers given.
 
 ## Review questions
 Five questions, with short answers, that test understanding of the material.
+
+${SHARED_RULES}`,
+  },
+  {
+    id: "builtin-diagram",
+    name: "Visual diagrams & mind map",
+    description: "Interactive Mermaid flowcharts, architecture/sequence diagrams and mind maps with clickable timestamps.",
+    body: `Turn this discussion into visual diagrams and structured takeaways using Mermaid fenced code blocks (\`\`\`mermaid ... \`\`\`).
+
+## Overview
+Two to three sentences summarizing the system, workflow or brainstorm.
+
+## Architecture / Workflow Diagram
+Produce a clear \`\`\`mermaid flowchart TD (or sequenceDiagram when interactions between people/services are central).
+- Put a [hh:mm:ss] timestamp inside each key node label where that step, component or decision was discussed, e.g. \`A["Auth Gateway [00:04:15]"] --> B["Token Cache [00:06:30]"]\`, so readers can click any node to jump straight to that moment in the audio.
+- Quote node labels containing spaces, punctuation or brackets. Keep diagrams clean (8–18 nodes).
+
+## Decision & Concept Map
+Produce a second \`\`\`mermaid flowchart LR or mindmap showing the main options considered, trade-offs and final choices, with [hh:mm:ss] timestamps on key branches.
+
+## Key Takeaways
+Concise bullets linking each part of the diagram back to concrete owners, numbers or open questions with [hh:mm:ss].
 
 ${SHARED_RULES}`,
   },

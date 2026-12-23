@@ -949,3 +949,16 @@ export async function importActionItemsToTodoist(
     inFlightTodoistExports.delete(user.id);
   }
 }
+
+/** Mark an imported Todoist task as completed (used when a series commitment is resolved). */
+export async function completeTodoistTask(user: UserRow, taskId: string, signal?: AbortSignal): Promise<void> {
+  const cleanId = taskId.trim();
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(cleanId)) {
+    throw new TodoistError(400, "todoist_bad_request", "Invalid Todoist task ID.");
+  }
+  const token = decryptUserToken(user);
+  await todoistFetch<unknown>(`/tasks/${encodeURIComponent(cleanId)}/close`, token, {
+    method: "POST",
+    signal,
+  });
+}

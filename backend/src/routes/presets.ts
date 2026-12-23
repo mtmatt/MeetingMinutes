@@ -3,7 +3,8 @@ import { z } from "zod";
 import { requireUser } from "../auth/middleware";
 import { db, now } from "../db";
 import { httpError, newId, parseJson } from "../lib/util";
-import type { AppEnv, SummaryRequest, TranscribeOptions } from "../types";
+import { pipelineInputSchema, preparePipelineForStore, publicPipeline } from "../services/pipelines";
+import type { AppEnv, PipelineConfig, SummaryRequest, TranscribeOptions } from "../types";
 import { optionsSchema, summaryRequestSchema } from "./meetings";
 import { SMALL_JSON_LIMIT_BYTES, body } from "./validate";
 
@@ -23,6 +24,7 @@ interface PresetRow {
   name: string;
   options: string;
   summary: string | null;
+  pipeline: string | null;
   is_default: number;
   created_at: number;
   updated_at: number;
@@ -33,6 +35,7 @@ const presetInput = z.object({
   options: optionsSchema,
   /** The automatic summary: null for none. */
   summary: summaryRequestSchema.nullable(),
+  pipeline: pipelineInputSchema.optional(),
   isDefault: z.boolean().default(false),
 });
 
@@ -42,6 +45,7 @@ function publicPreset(r: PresetRow) {
     name: r.name,
     options: parseJson<TranscribeOptions>(r.options, optionsSchema.parse({})),
     summary: parseJson<SummaryRequest | null>(r.summary, null),
+    pipeline: publicPipeline(parseJson<PipelineConfig | null>(r.pipeline, null)),
     isDefault: !!r.is_default,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -70,8 +74,10 @@ function nameTaken(userId: string, name: string, except?: string): boolean {
 }
 
 /** Write a preset, keeping at most one default per person. */
-function save(userId: string, id: string, input: z.infer<typeof presetInput>, created: boolean) {
+function save(userId: string, id: string, input: z.infer<typeof presetInput>, created: boolean, prevPipeline: PipelineConfig | null = null) {
   const t = now();
+  const storedPipeline =
+    input.pipeline !== undefined ? preparePipelineForStore(userId, input.pipeline, prevPipeline) : prevPipeline;
   db.transaction(() => {
     if (input.isDefault) db.query("UPDATE transcribe_presets SET is_default = 0 WHERE owner_id = $u").run({ u: userId });
     const values = {
@@ -80,17 +86,18 @@ function save(userId: string, id: string, input: z.infer<typeof presetInput>, cr
       name: input.name,
       options: JSON.stringify(input.options),
       summary: input.summary ? JSON.stringify(input.summary) : null,
+      pipeline: storedPipeline ? JSON.stringify(storedPipeline) : null,
       d: input.isDefault ? 1 : 0,
       t,
     };
     if (created) {
       db.query(
-        `INSERT INTO transcribe_presets (id, owner_id, name, options, summary, is_default, created_at, updated_at)
-         VALUES ($id, $u, $name, $options, $summary, $d, $t, $t)`,
+        `INSERT INTO transcribe_presets (id, owner_id, name, options, summary, pipeline, is_default, created_at, updated_at)
+         VALUES ($id, $u, $name, $options, $summary, $pipeline, $d, $t, $t)`,
       ).run(values);
     } else {
       db.query(
-        `UPDATE transcribe_presets SET name = $name, options = $options, summary = $summary, is_default = $d, updated_at = $t
+        `UPDATE transcribe_presets SET name = $name, options = $options, summary = $summary, pipeline = $pipeline, is_default = $d, updated_at = $t
          WHERE id = $id AND owner_id = $u`,
       ).run(values);
     }
@@ -115,7 +122,7 @@ presetRoutes.put("/:id", async (c) => {
   const row = owned(user.id, c.req.param("id"));
   const input = await body(c, presetInput, SMALL_JSON_LIMIT_BYTES);
   if (nameTaken(user.id, input.name, row.id)) httpError(409, "You already have a preset with this name.", "name_taken");
-  save(user.id, row.id, input, false);
+  save(user.id, row.id, input, false, parseJson<PipelineConfig | null>(row.pipeline, null));
   return c.json({ preset: publicPreset(owned(user.id, row.id)), presets: list(user.id) });
 });
 

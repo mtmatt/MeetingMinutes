@@ -6,6 +6,7 @@ import { useAuth } from "./auth";
 import { deleteRecording, type RecordingMeta, type RecordingUpload } from "./recordingStore";
 import type { TimeRange } from "./cuts";
 import type { CapturedSlide } from "./slides";
+import type { SpeakerHint } from "../api/types";
 
 /**
  * Ask once for notifications, so a source dropping out can be reported while
@@ -51,6 +52,8 @@ export interface RecordedFile {
   durationMs: number;
   /** Slides picked from the shared tab (empty when that was off). */
   slides: CapturedSlide[];
+  /** On-screen / live-tagged speaker hints captured during recording. */
+  speakerHints?: SpeakerHint[];
   /** Parts the person cut out of it. A recording just restored still has them in `file`. */
   cuts?: TimeRange[];
   /** A restored recording's earlier uploads that were not seen to finish. */
@@ -110,6 +113,10 @@ export function useRecording() {
   const [awaiting, setAwaiting] = useState<SourceKind | null>(null);
   /** Slides picked from the shared tab so far (null: not picking slides). */
   const [slides, setSlides] = useState<CapturedSlide[] | null>(null);
+  /** Live-tagged or detected active speaker hints during this recording. */
+  const [speakerHints, setSpeakerHints] = useState<SpeakerHint[]>([]);
+  const hintsRef = useRef<SpeakerHint[]>([]);
+  hintsRef.current = speakerHints;
   /** Whether the shared tab plays on this computer (null: not something that can be chosen now). */
   const [tabPlayback, setTabPlayback] = useState<TabPlayback | null>(null);
 
@@ -136,6 +143,7 @@ export function useRecording() {
     setSavedMs(null);
     setSources({});
     setDropped([]);
+    setSpeakerHints([]);
     setSource(src);
     const slidesOn = src === "meeting" && captureSlides;
     setSlides(slidesOn ? [] : null);
@@ -201,6 +209,8 @@ export function useRecording() {
         await deleteRecording(meta.id).catch(() => undefined);
         return null;
       }
+      const pickedHints = [...hintsRef.current];
+      setSpeakerHints([]);
       return {
         file: await fileForRecording(blob, meta),
         recordingId: meta.id,
@@ -208,6 +218,7 @@ export function useRecording() {
         source: meta.source,
         durationMs: meta.durationMs,
         slides: picked,
+        speakerHints: pickedHints,
       };
     } catch {
       rec.current = null;
@@ -292,6 +303,14 @@ export function useRecording() {
   /** Leave out a slide picked during the recording. */
   const removeSlide = useCallback((slot: string) => rec.current?.removeSlide(slot), []);
 
+  /** Stamp who is speaking right now (for automatic diarization alignment + voiceprint enrollment). */
+  const tagSpeaker = useCallback((name: string) => {
+    const clean = name.trim().slice(0, 60);
+    if (!clean || !rec.current) return;
+    const at = Math.round((rec.current.elapsedMs() / 1000) * 10) / 10;
+    setSpeakerHints((prev) => [...prev, { at, name: clean, confidence: 1 }]);
+  }, []);
+
   return {
     phase,
     active,
@@ -315,6 +334,8 @@ export function useRecording() {
     levels,
     slides,
     removeSlide,
+    speakerHints,
+    tagSpeaker,
     tabPlayback,
     setSilentTab,
   };

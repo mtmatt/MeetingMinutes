@@ -22,6 +22,7 @@ import "./styles/next/account.css";
 import "./styles/next/admin.css";
 import "./styles/next/public.css";
 import "./styles/help.css";
+import "./styles/studio.css";
 import "./lib/theme";
 import "./lib/newUi";
 

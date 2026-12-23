@@ -14,6 +14,7 @@ import { copyRichText, exportToGoogleDocs, GoogleDocsError, loadGoogleSignIn, NE
 import { downloadText, linkTimestamps, safeFileName, summaryMarkdown, type SummaryExport } from "../lib/summaryExport";
 import { printAsPdf } from "../lib/printPdf";
 import { SlideViewer, slideUrl } from "./MeetingSlides";
+import { MermaidDiagram, MathRichText } from "./RichMarkdown";
 import { segmentAt } from "./Player";
 import { Menu } from "./Menu";
 import { Modal, useConfirm } from "./Modal";
@@ -124,7 +125,7 @@ function SummarySlide({ meeting, index, alt }: { meeting: MeetingDetail; index: 
 }
 
 function Markdown({ content, meeting }: { content: string; meeting: MeetingDetail }) {
-  const { duration } = usePlayer();
+  const { duration, seek } = usePlayer();
   // The player context changes several times a second during playback. Build
   // the tree only when the text changes, so timestamp links are not remounted
   // on every tick (which would drop keyboard focus and an open quote preview).
@@ -155,6 +156,53 @@ function Markdown({ content, meeting }: { content: string; meeting: MeetingDetai
                 </div>
               );
             },
+            pre({ children }) {
+              // Unwrap mermaid code blocks so MermaidDiagram renders as its own card rather than inside <pre>
+              const child = Array.isArray(children) ? children[0] : children;
+              if (
+                child &&
+                typeof child === "object" &&
+                "props" in child &&
+                typeof (child as { props?: { className?: string } }).props?.className === "string" &&
+                (child as { props: { className: string } }).props.className.includes("language-mermaid")
+              ) {
+                return <>{children}</>;
+              }
+              return <pre>{children}</pre>;
+            },
+            code({ className, children, ...rest }) {
+              if (typeof className === "string" && className.includes("language-mermaid")) {
+                const raw = String(children).replace(/\n$/, "");
+                return <MermaidDiagram code={raw} onSeek={(sec) => seek(sec, true)} />;
+              }
+              return (
+                <code className={className} {...rest}>
+                  {children}
+                </code>
+              );
+            },
+            p({ children }) {
+              return (
+                <p>
+                  {Array.isArray(children)
+                    ? children.map((ch, i) => (typeof ch === "string" ? <MathRichText key={i} text={ch} /> : ch))
+                    : typeof children === "string"
+                      ? <MathRichText text={children} />
+                      : children}
+                </p>
+              );
+            },
+            li({ children }) {
+              return (
+                <li>
+                  {Array.isArray(children)
+                    ? children.map((ch, i) => (typeof ch === "string" ? <MathRichText key={i} text={ch} /> : ch))
+                    : typeof children === "string"
+                      ? <MathRichText text={children} />
+                      : children}
+                </li>
+              );
+            },
             // A slide the summary shows; a picture from anywhere else is not loaded, its description is kept.
             img({ src, alt }) {
               const id = typeof src === "string" && src.startsWith("slide:") ? src.slice(6) : null;
@@ -169,7 +217,7 @@ function Markdown({ content, meeting }: { content: string; meeting: MeetingDetai
         </ReactMarkdown>
       </div>
     ),
-    [content, duration, meeting],
+    [content, duration, meeting, seek],
   );
 }
 

@@ -161,7 +161,23 @@ export async function removeSlides(meetingId: string): Promise<void> {
 }
 
 export function slidePublic(s: SlideRow) {
-  return { id: s.id, at: s.at_sec, width: s.width, height: s.height };
+  let ocrTerms: string[] | undefined;
+  if (s.ocr_terms) {
+    try {
+      const parsed = JSON.parse(s.ocr_terms);
+      if (Array.isArray(parsed)) ocrTerms = parsed;
+    } catch {
+      /* ignore */
+    }
+  }
+  return {
+    id: s.id,
+    at: s.at_sec,
+    width: s.width,
+    height: s.height,
+    ...(ocrTerms?.length ? { ocrTerms } : {}),
+    ...(s.ocr_text ? { ocrText: s.ocr_text } : {}),
+  };
 }
 
 /**

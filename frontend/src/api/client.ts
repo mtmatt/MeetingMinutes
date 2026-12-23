@@ -47,7 +47,8 @@ import type {
   User,
   VoiceOutcome,
   VoicesState, UsageRange, UsageReport, WorkerWake, Announcement, AnnouncementList, AdminAnnouncement, AnnouncementInput, PublicPricing, SellerInfo,
-  ActionItemsResponse, AdminMcpState, McpTokenInfo, McpTokenScope, McpTokensState, TodoistDueField, TodoistImportResult, TodoistProject } from "./types";
+  ActionItemsResponse, AdminMcpState, McpTokenInfo, McpTokenScope, McpTokensState, TodoistDueField, TodoistImportResult, TodoistProject,
+  CommitmentStatus, DecisionStatus, GlossarySuggestion, HighlightClip, HighlightReel, PipelineConfigInput, PipelineRun, SeriesBriefing, SeriesDetail, SeriesSummary, SpeakerHint, StudyGuide } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -244,6 +245,10 @@ export const api = {
     file: { name: string; size: number; type: string };
     options: TranscribeOptions;
     summary: SummaryRequest | null;
+    seriesId?: string | null;
+    pipeline?: PipelineConfigInput | null;
+    presetId?: string | null;
+    speakerHints?: SpeakerHint[];
     durationSec?: number | null;
   }) => post<{ meeting: MeetingSummary; chunkSize: number }>("/meetings", b),
   completeUpload: (id: string) => post<{ meeting: MeetingSummary }>(`/meetings/${id}/upload/complete`),
@@ -266,8 +271,24 @@ export const api = {
   adminPerf: (window: PerfWindow) => get<PerfReport>(`/admin/perf?window=${window}`),
   adminSaveRefine: (s: RefineSettings) => put<RefineState>("/admin/refine", s),
   adminResetRefine: () => del<RefineState>("/admin/refine"),
-  updateMeeting: (id: string, b: { title?: string; occurredAt?: number | null; exportSpeakers?: boolean; mySpeakerName?: string | null }) =>
+  updateMeeting: (id: string, b: { title?: string; occurredAt?: number | null; exportSpeakers?: boolean; mySpeakerName?: string | null; seriesId?: string | null; pipeline?: PipelineConfigInput | null }) =>
     patch<{ meeting: MeetingSummary }>(`/meetings/${id}`, b),
+  // flywheel: speaker hints & slide OCR term extraction
+  saveSpeakerHints: (id: string, hints: SpeakerHint[], align = true) =>
+    post<{ hints: SpeakerHint[]; aligned: { renamed: { key: string; name: string; votes: number; share: number }[] }; meeting: MeetingDetail }>(`/meetings/${id}/speaker-hints`, { hints, align }),
+  extractSlideTerms: (id: string) =>
+    post<{ terms: string[]; mergedVocabulary: string; meeting: MeetingDetail }>(`/meetings/${id}/slides/extract-terms`, {}),
+  // highlight reels
+  highlightReels: (id: string) => get<{ reels: HighlightReel[] }>(`/meetings/${id}/highlights`),
+  createHighlightReel: (id: string, targetSec = 120) => post<{ reel: HighlightReel }>(`/meetings/${id}/highlights`, { targetSec }),
+  updateHighlightReel: (id: string, rid: string, clips: HighlightClip[]) =>
+    patch<{ reel: HighlightReel }>(`/meetings/${id}/highlights/${encodeURIComponent(rid)}`, { clips }),
+  deleteHighlightReel: (id: string, rid: string) => del<{ ok: true }>(`/meetings/${id}/highlights/${encodeURIComponent(rid)}`),
+  // study guide
+  studyGuide: (id: string) => get<{ studyGuide: StudyGuide | null }>(`/meetings/${id}/study-guide`),
+  createStudyGuide: (id: string) => post<{ studyGuide: StudyGuide }>(`/meetings/${id}/study-guide`, {}),
+  // post-meeting pipeline manual run
+  runMeetingPipeline: (id: string) => post<{ run: PipelineRun | null; runs: PipelineRun[] }>(`/meetings/${id}/pipeline/run`, {}),
   deleteMeeting: (id: string) => del<{ ok: true }>(`/meetings/${id}`),
   retranscribe: (id: string, options?: TranscribeOptions, resetSpeakerNames = false) =>
     post<{ meeting: MeetingSummary }>(`/meetings/${id}/retranscribe`, { ...(options ? { options } : {}), resetSpeakerNames }),
@@ -300,7 +321,40 @@ export const api = {
   // templates
   templates: () => get<{ templates: Template[] }>("/templates"),
   glossaries: () => get<{ glossaries: Glossary[] }>("/glossaries"),
+  glossarySuggestions: () => get<{ suggestions: GlossarySuggestion[] }>("/glossaries/suggestions"),
+  acceptGlossarySuggestion: (b: { terms: string[]; glossaryId?: string; newGlossaryName?: string }) =>
+    post<{ glossary: Glossary; suggestions: GlossarySuggestion[] }>("/glossaries/suggestions/accept", b),
+  dismissGlossarySuggestion: (term: string) => post<{ suggestions: GlossarySuggestion[] }>("/glossaries/suggestions/dismiss", { term }),
   createGlossary: (b: { name: string; terms: string }) => post<{ glossary: Glossary }>("/glossaries", b),
+  // series & living ledger
+  seriesList: () => get<{ series: SeriesSummary[] }>("/series"),
+  seriesDetail: (id: string) => get<{ series: SeriesDetail }>(`/series/${encodeURIComponent(id)}`),
+  createSeries: (b: { name: string; description?: string; defaultPresetId?: string | null; glossaryId?: string | null }) =>
+    post<{ series: SeriesSummary }>("/series", b),
+  updateSeries: (id: string, b: { name?: string; description?: string; defaultPresetId?: string | null; glossaryId?: string | null }) =>
+    patch<{ series: SeriesDetail }>(`/series/${encodeURIComponent(id)}`, b),
+  deleteSeries: (id: string) => del<{ ok: true }>(`/series/${encodeURIComponent(id)}`),
+  attachSeriesMeeting: (seriesId: string, meetingId: string, attach = true) =>
+    post<{ series: SeriesDetail }>(`/series/${encodeURIComponent(seriesId)}/meetings`, { meetingId, attach }),
+  syncSeries: (seriesId: string, meetingId?: string, useLlm = true, autoCompleteTodoist = false) =>
+    post<{ result: Record<string, number>; series: SeriesDetail }>(`/series/${encodeURIComponent(seriesId)}/sync`, {
+      ...(meetingId ? { meetingId } : {}),
+      useLlm,
+      autoCompleteTodoist,
+    }),
+  addSeriesCommitment: (seriesId: string, b: { task: string; assignee?: string | null; due?: string | null; notes?: string | null }) =>
+    post<{ series: SeriesDetail }>(`/series/${encodeURIComponent(seriesId)}/commitments`, b),
+  updateSeriesCommitment: (
+    seriesId: string,
+    cid: string,
+    b: { status?: CommitmentStatus; assignee?: string | null; due?: string | null; syncTodoist?: boolean },
+  ) => patch<{ series: SeriesDetail; todoistSynced: boolean; todoistError: string | null }>(`/series/${encodeURIComponent(seriesId)}/commitments/${encodeURIComponent(cid)}`, b),
+  deleteSeriesCommitment: (seriesId: string, cid: string) =>
+    del<{ series: SeriesDetail }>(`/series/${encodeURIComponent(seriesId)}/commitments/${encodeURIComponent(cid)}`),
+  updateSeriesDecision: (seriesId: string, did: string, status: DecisionStatus) =>
+    patch<{ series: SeriesDetail }>(`/series/${encodeURIComponent(seriesId)}/decisions/${encodeURIComponent(did)}`, { status }),
+  generateSeriesBriefing: (seriesId: string) =>
+    post<{ briefing: SeriesBriefing; series: SeriesDetail }>(`/series/${encodeURIComponent(seriesId)}/briefing`, {}),
   updateGlossary: (id: string, b: { name: string; terms: string }) => put<{ glossary: Glossary }>(`/glossaries/${encodeURIComponent(id)}`, b),
   deleteGlossary: (id: string) => del<{ ok: true }>(`/glossaries/${encodeURIComponent(id)}`),
   presets: () => get<{ presets: Preset[] }>("/presets"),
@@ -366,6 +420,8 @@ export const mediaUrl = {
   original: (id: string, download = false) => `/api/meetings/${id}/media/original${download ? "?download=1" : ""}`,
   /** The transcript as a file, with or without who spoke: said either way, so the file is what the menu shows even while the setting is being saved. */
   export: (id: string, format: string, speakerNames: boolean) => `/api/meetings/${id}/export?format=${format}&speakers=${speakerNames ? 1 : 0}`,
+  ankiApkg: (id: string) => `/api/meetings/${encodeURIComponent(id)}/study-guide/anki.apkg`,
+  ankiTsv: (id: string) => `/api/meetings/${encodeURIComponent(id)}/study-guide/anki.tsv`,
 };
 
 const MAX_RETRIES = 5;

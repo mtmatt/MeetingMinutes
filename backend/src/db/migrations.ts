@@ -699,4 +699,159 @@ export const migrations: string[] = [
   );
   CREATE INDEX mcp_usage_daily_day ON mcp_usage_daily(day);
   `,
+  // 31: Meeting series & living ledger (commitments, decisions, pre-meeting briefings),
+  // multimodal accuracy flywheel (slide OCR terms, on-screen speaker hints, correction
+  // mining & glossary dismissals), AI verbatim highlight reels, interactive slide-anchored
+  // study guides, and post-meeting automation pipelines attached to presets/meetings.
+  `
+  CREATE TABLE series (
+    id                TEXT PRIMARY KEY,
+    owner_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name              TEXT NOT NULL,
+    description       TEXT NOT NULL DEFAULT '',
+    default_preset_id TEXT REFERENCES transcribe_presets(id) ON DELETE SET NULL,
+    glossary_id       TEXT REFERENCES glossaries(id) ON DELETE SET NULL,
+    state_json        TEXT,
+    created_at        INTEGER NOT NULL,
+    updated_at        INTEGER NOT NULL
+  );
+  CREATE INDEX series_owner ON series(owner_id, updated_at DESC);
+
+  ALTER TABLE meetings ADD COLUMN series_id TEXT REFERENCES series(id) ON DELETE SET NULL;
+  ALTER TABLE meetings ADD COLUMN speaker_hints TEXT;
+  ALTER TABLE meetings ADD COLUMN slide_vocabulary TEXT;
+  ALTER TABLE meetings ADD COLUMN pipeline TEXT;
+  CREATE INDEX meetings_series ON meetings(series_id, created_at DESC) WHERE series_id IS NOT NULL;
+
+  CREATE TABLE series_commitments (
+    id                    TEXT PRIMARY KEY,
+    series_id             TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    owner_id              TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    source_meeting_id     TEXT REFERENCES meetings(id) ON DELETE SET NULL,
+    source_summary_id     TEXT REFERENCES summaries(id) ON DELETE SET NULL,
+    item_hash             TEXT NOT NULL,
+    assignee              TEXT,
+    task                  TEXT NOT NULL,
+    due                   TEXT,
+    notes                 TEXT,
+    timestamp_sec         REAL,
+    status                TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'slipped', 'dismissed')),
+    resolved_meeting_id   TEXT REFERENCES meetings(id) ON DELETE SET NULL,
+    resolved_timestamp_sec REAL,
+    resolved_evidence     TEXT,
+    todoist_task_id       TEXT,
+    created_at            INTEGER NOT NULL,
+    updated_at            INTEGER NOT NULL
+  );
+  CREATE INDEX series_commitments_series ON series_commitments(series_id, status, created_at DESC);
+  CREATE UNIQUE INDEX series_commitments_source ON series_commitments(series_id, source_meeting_id, item_hash) WHERE source_meeting_id IS NOT NULL;
+
+  CREATE TABLE series_decisions (
+    id               TEXT PRIMARY KEY,
+    series_id        TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    meeting_id       TEXT REFERENCES meetings(id) ON DELETE SET NULL,
+    summary_id       TEXT REFERENCES summaries(id) ON DELETE SET NULL,
+    title            TEXT NOT NULL,
+    detail           TEXT NOT NULL DEFAULT '',
+    timestamp_sec    REAL,
+    status           TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'superseded', 'reverted')),
+    superseded_by_id TEXT,
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL
+  );
+  CREATE INDEX series_decisions_series ON series_decisions(series_id, created_at DESC);
+
+  CREATE TABLE series_briefings (
+    id          TEXT PRIMARY KEY,
+    series_id   TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    content     TEXT NOT NULL,
+    model       TEXT,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX series_briefings_series ON series_briefings(series_id, created_at DESC);
+
+  ALTER TABLE slides ADD COLUMN ocr_terms TEXT;
+  ALTER TABLE slides ADD COLUMN ocr_text TEXT;
+
+  CREATE TABLE term_corrections (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    meeting_id  TEXT REFERENCES meetings(id) ON DELETE SET NULL,
+    wrong_text  TEXT NOT NULL,
+    right_text  TEXT NOT NULL,
+    source      TEXT NOT NULL CHECK (source IN ('manual', 'refine', 'slide')),
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX term_corrections_owner ON term_corrections(owner_id, created_at DESC);
+
+  CREATE TABLE glossary_dismissals (
+    owner_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    term_norm  TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (owner_id, term_norm)
+  );
+
+  CREATE TABLE highlight_reels (
+    id          TEXT PRIMARY KEY,
+    meeting_id  TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    created_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+    status      TEXT NOT NULL CHECK (status IN ('queued', 'running', 'done', 'failed', 'canceled')),
+    target_sec  INTEGER NOT NULL DEFAULT 120,
+    title       TEXT,
+    clips_json  TEXT,
+    model       TEXT,
+    usage       TEXT,
+    error       TEXT,
+    hold        INTEGER,
+    charged     INTEGER,
+    created_at  INTEGER NOT NULL,
+    started_at  INTEGER,
+    finished_at INTEGER
+  );
+  CREATE INDEX highlight_reels_meeting ON highlight_reels(meeting_id, created_at DESC);
+
+  CREATE TABLE study_guides (
+    id          TEXT PRIMARY KEY,
+    meeting_id  TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    created_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+    status      TEXT NOT NULL CHECK (status IN ('queued', 'running', 'done', 'failed', 'canceled')),
+    guide_json  TEXT,
+    model       TEXT,
+    usage       TEXT,
+    error       TEXT,
+    hold        INTEGER,
+    charged     INTEGER,
+    created_at  INTEGER NOT NULL,
+    started_at  INTEGER,
+    finished_at INTEGER
+  );
+  CREATE INDEX study_guides_meeting ON study_guides(meeting_id, created_at DESC);
+  CREATE INDEX series_commitments_source_m ON series_commitments(source_meeting_id) WHERE source_meeting_id IS NOT NULL;
+  CREATE INDEX series_commitments_resolved_m ON series_commitments(resolved_meeting_id) WHERE resolved_meeting_id IS NOT NULL;
+  CREATE INDEX series_decisions_meeting ON series_decisions(meeting_id) WHERE meeting_id IS NOT NULL;
+  CREATE INDEX term_corrections_meeting ON term_corrections(meeting_id) WHERE meeting_id IS NOT NULL;
+
+  ALTER TABLE transcribe_presets ADD COLUMN pipeline TEXT;
+
+  CREATE TABLE pipeline_runs (
+    id          TEXT PRIMARY KEY,
+    meeting_id  TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    owner_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    trigger     TEXT NOT NULL CHECK (trigger IN ('auto', 'manual')),
+    status      TEXT NOT NULL CHECK (status IN ('running', 'done', 'partial', 'failed')),
+    steps_json  TEXT NOT NULL DEFAULT '[]',
+    created_at  INTEGER NOT NULL,
+    finished_at INTEGER
+  );
+  CREATE INDEX pipeline_runs_meeting ON pipeline_runs(meeting_id, created_at DESC);
+  CREATE UNIQUE INDEX pipeline_runs_auto_once ON pipeline_runs(meeting_id) WHERE trigger = 'auto';
+
+  CREATE TABLE llm_holds (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    hold       INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX llm_holds_user ON llm_holds(user_id, created_at);
+  `,
 ];

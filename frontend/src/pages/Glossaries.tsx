@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import { GlossarySuggestions } from "../components/GlossarySuggestions";
 import { useConfirm } from "../components/Modal";
 import { useToast } from "../components/Toast";
 import { useI18n } from "../i18n";
@@ -98,6 +99,8 @@ export function GlossariesPage() {
         </button>
       </div>
       <hr className="rule-double" />
+
+      <GlossarySuggestions glossaries={lists} />
 
       <div className="tpl-layout">
         <nav className="tpl-list">

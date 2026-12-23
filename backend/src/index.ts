@@ -12,15 +12,22 @@ import { sweepMediaRetention } from "./services/mediaRetention";
 import { sweepTransfers } from "./services/mediaTransfer";
 import { purgeAbandonedUploads, reapStaleJobs } from "./services/meetings";
 import { billingSettings } from "./services/billingSettings";
-import { expireGrants } from "./services/credits";
+import { clearStaleLlmHolds, expireGrants } from "./services/credits";
 import { kick, recoverSummaries } from "./services/summarizer";
 import { recoverRefinements } from "./services/refine";
+import { recoverHighlightReels } from "./services/highlights";
+import { recoverStudyGuides } from "./services/studyGuide";
+import { recoverPipelineRuns } from "./services/pipelines";
 import { seedBuiltinTemplates } from "./services/templates";
 import { bindHelp, handoffHandler, redirectHandler } from "./redirect";
 
 seedBuiltinTemplates();
+clearStaleLlmHolds();
 recoverSummaries();
 recoverRefinements();
+recoverHighlightReels();
+recoverStudyGuides();
+recoverPipelineRuns();
 
 const app = createApp();
 

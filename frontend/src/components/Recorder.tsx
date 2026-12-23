@@ -1,4 +1,4 @@
-import { AlertTriangle, Headphones, Hourglass, Mic, MonitorSpeaker, RotateCcw, Trash2 } from "lucide-react";
+import { AlertTriangle, Headphones, Hourglass, Mic, MonitorSpeaker, RotateCcw, Trash2, UserCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useI18n, type TKey } from "../i18n";
 import { clock, dateTime } from "../lib/format";
@@ -198,6 +198,8 @@ export function Recorder({ rec, onRecorded }: { rec: RecordingController; onReco
   const { user } = useAuth();
   const confirm = useConfirm();
   const support = useRef(recorderSupport()).current;
+  const [speakerDraft, setSpeakerDraft] = useState("");
+  const recentSpeakerNames = Array.from(new Set(rec.speakerHints.map((h) => h.name))).slice(0, 8);
   const [source, setSource] = useState<RecordSource>(support.meeting ? "meeting" : "mic");
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
   const [micId, setMicId] = useState<string>("");
@@ -322,6 +324,51 @@ export function Recorder({ rec, onRecorded }: { rec: RecordingController; onReco
             <SlideStrip slides={rec.slides} onRemove={rec.removeSlide} live />
           </div>
         )}
+        <div className="rec-speaker-tagger">
+          <div className="rec-speaker-tagger-head">
+            <UserCheck style={{ width: 15, height: 15 }} />
+            <strong>{t("flywheel.liveSpeakerTitle")}</strong>
+            <span className="faint">{t("flywheel.liveSpeakerHint", { n: rec.speakerHints.length })}</span>
+          </div>
+          <div className="rec-speaker-tagger-row">
+            <input
+              className="input"
+              value={speakerDraft}
+              maxLength={60}
+              placeholder={t("flywheel.liveSpeakerPlaceholder")}
+              onChange={(e) => setSpeakerDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (speakerDraft.trim()) {
+                    rec.tagSpeaker(speakerDraft);
+                    setSpeakerDraft("");
+                  }
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-ink"
+              disabled={!speakerDraft.trim()}
+              onClick={() => {
+                rec.tagSpeaker(speakerDraft);
+                setSpeakerDraft("");
+              }}
+            >
+              {t("flywheel.tagNow")}
+            </button>
+          </div>
+          {recentSpeakerNames.length > 0 && (
+            <div className="rec-speaker-chips">
+              {recentSpeakerNames.map((n) => (
+                <button key={n} type="button" className="btn btn-sm" onClick={() => rec.tagSpeaker(n)}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         {saveLine}
         <div className="rec-card-foot">
           <button type="button" className="btn btn-sm btn-ghost btn-danger" onClick={discard} disabled={rec.phase === "finishing"}>

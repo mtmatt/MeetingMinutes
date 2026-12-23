@@ -117,6 +117,8 @@ export interface Slide {
   at: number;
   width: number;
   height: number;
+  ocrTerms?: string[];
+  ocrText?: string | null;
 }
 
 /** Named settings for adding a recording, applied in one click; the default one by itself. */
@@ -126,12 +128,13 @@ export interface Preset {
   options: TranscribeOptions;
   /** The automatic summary; null for none. */
   summary: SummaryRequest | null;
+  pipeline?: PipelineConfig | null;
   isDefault: boolean;
   createdAt: number;
   updatedAt: number;
 }
 
-export type PresetInput = Pick<Preset, "name" | "options" | "summary" | "isDefault">;
+export type PresetInput = Pick<Preset, "name" | "options" | "summary" | "isDefault"> & { pipeline?: PipelineConfigInput | null };
 
 export interface MeetingSummary {
   id: string;
@@ -167,6 +170,8 @@ export interface MeetingSummary {
   latestSummary: { id: string; status: SummaryStatus; createdAt: number } | null;
   /** Whether speaker diarization ran in the latest transcription; null for transcripts made before this was recorded. */
   diarization: { status: "ok" | "off" | "unavailable" | "failed"; reason?: string | null; speakers?: number } | null;
+  seriesId?: string | null;
+  seriesName?: string | null;
   createdAt: number;
   updatedAt: number;
   transcribedAt: number | null;
@@ -292,6 +297,13 @@ export interface MeetingDetail extends MeetingSummary {
   slides?: Slide[];
   /** Points (thousandths) paid for this meeting; null when nothing was charged (absent from older servers). */
   points?: { transcription: number; summaries: number; refinements: number; total: number } | null;
+  slideVocabulary?: string[];
+  speakerHints?: SpeakerHint[];
+  pipeline?: PipelineConfig | null;
+  pipelineRuns?: PipelineRun[];
+  highlightReels?: HighlightReel[];
+  studyGuide?: StudyGuide | null;
+  seriesSuggestion?: { seriesId: string; seriesName: string; overlapSpeakers: string[]; score: number } | null;
 }
 
 /** A named list of terms (names, products, acronyms) that help speech recognition. */
@@ -1066,4 +1078,215 @@ export interface AdminMcpState {
       rateLimited: number;
     }[];
   };
+}
+
+// --------------------------------------------------- Series & Living Ledger
+
+export type CommitmentStatus = "open" | "done" | "slipped" | "dismissed";
+export type DecisionStatus = "active" | "superseded" | "reverted";
+
+export interface SeriesSummary {
+  id: string;
+  name: string;
+  description: string;
+  defaultPresetId: string | null;
+  glossaryId: string | null;
+  meetingCount: number;
+  openCommitments: number;
+  slippedCommitments: number;
+  activeDecisions: number;
+  lastMeetingAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SeriesCommitment {
+  id: string;
+  seriesId: string;
+  sourceMeetingId: string | null;
+  sourceMeetingTitle: string | null;
+  sourceSummaryId: string | null;
+  itemHash: string;
+  assignee: string | null;
+  task: string;
+  due: string | null;
+  notes: string | null;
+  timestampSec: number | null;
+  status: CommitmentStatus;
+  resolvedMeetingId: string | null;
+  resolvedMeetingTitle: string | null;
+  resolvedTimestampSec: number | null;
+  resolvedEvidence: string | null;
+  todoistTaskId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SeriesDecision {
+  id: string;
+  seriesId: string;
+  meetingId: string | null;
+  meetingTitle: string | null;
+  summaryId: string | null;
+  title: string;
+  detail: string;
+  timestampSec: number | null;
+  status: DecisionStatus;
+  supersededById: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SeriesBriefing {
+  id: string;
+  seriesId: string;
+  content: string;
+  model: string | null;
+  createdAt: number;
+}
+
+export interface SeriesDetail extends SeriesSummary {
+  meetings: MeetingSummary[];
+  commitments: SeriesCommitment[];
+  decisions: SeriesDecision[];
+  latestBriefing: SeriesBriefing | null;
+  suggestedMeetings: { meetingId: string; title: string; occurredAt: number | null; overlapSpeakers: string[]; reason: string }[];
+}
+
+// ------------------------------------------------ Multimodal Flywheel
+
+export interface SpeakerHint {
+  at: number;
+  name: string;
+  confidence?: number;
+}
+
+export interface GlossarySuggestion {
+  term: string;
+  count: number;
+  sources: ("manual" | "refine" | "slide")[];
+  examples: { wrong: string; right: string; meetingId: string | null }[];
+}
+
+// ------------------------------------------------ Verbatim Highlight Reels
+
+export interface HighlightClip {
+  idx: number;
+  startSec: number;
+  endSec: number;
+  speaker: string | null;
+  quote: string;
+  label: string;
+  reason: string;
+  slideId: string | null;
+}
+
+export interface HighlightReel {
+  id: string;
+  meetingId: string;
+  status: SummaryStatus;
+  targetSec: number;
+  title: string | null;
+  clips: HighlightClip[];
+  model: string | null;
+  error: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+// ------------------------------------------------ Study Guide & Flashcards
+
+export interface StudySlideNote {
+  slideId: string | null;
+  slideIndex: number;
+  atSec: number;
+  endSec: number;
+  title: string;
+  bullets: string[];
+  formulas: string[];
+  examTips: string[];
+}
+
+export interface StudyFlashcard {
+  id: string;
+  front: string;
+  back: string;
+  slideId: string | null;
+  timestampSec: number | null;
+  tags: string[];
+}
+
+export interface StudyGuide {
+  id: string;
+  meetingId: string;
+  status: SummaryStatus;
+  overview: string | null;
+  slides: StudySlideNote[];
+  flashcards: StudyFlashcard[];
+  model: string | null;
+  error: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+// ------------------------------------------------ Post-Meeting Pipelines
+
+export type WebhookKind = "generic" | "slack" | "discord" | "line";
+
+export interface PipelineConfig {
+  autoTodoist?: {
+    enabled: boolean;
+    onlyMine?: boolean;
+    projectId?: string | null;
+    labels?: string[];
+    dueField?: TodoistDueField;
+  };
+  autoHighlights?: {
+    enabled: boolean;
+    targetSec?: number;
+  };
+  autoSeriesSync?: {
+    enabled: boolean;
+  };
+  notifyEmail?: {
+    enabled: boolean;
+    recipients: string[];
+  };
+  webhook?: {
+    enabled: boolean;
+    kind: WebhookKind;
+    url: string;
+    hasSecret?: boolean;
+    lineTargetId?: string | null;
+  };
+}
+
+export interface PipelineConfigInput extends Omit<PipelineConfig, "webhook"> {
+  webhook?: {
+    enabled: boolean;
+    kind: WebhookKind;
+    url: string;
+    /** Leave undefined to keep existing stored secret; empty string clears it. */
+    secret?: string;
+    lineTargetId?: string | null;
+  };
+}
+
+export interface PipelineStepResult {
+  step: string;
+  status: "done" | "skipped" | "failed";
+  detail?: string;
+  ranAt: number;
+}
+
+export interface PipelineRun {
+  id: string;
+  meetingId: string;
+  trigger: "auto" | "manual";
+  status: "running" | "done" | "partial" | "failed";
+  steps: PipelineStepResult[];
+  createdAt: number;
+  finishedAt: number | null;
 }
