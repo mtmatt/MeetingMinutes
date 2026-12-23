@@ -2,22 +2,27 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   Check,
+  Clapperboard,
   Coins,
   Download,
   FileAudio,
   FileVideo,
   FileX2,
+  FolderKanban,
   Languages,
   MoreHorizontal,
   Pencil,
   RefreshCw,
+  Sparkles,
   Trash2,
   Upload,
   Users,
   Undo2,
   Video,
   Wand2,
+  Workflow,
 } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -29,6 +34,10 @@ import { PlayerBar } from "../components/Player";
 import { MeetingStatus } from "../components/Status";
 import { DiarizationNotice, ResplitDialog, RetranscribeDialog } from "../components/Diarization";
 import { SummaryExportItems, SummaryPanel, useSummaryInfo, useSummarySelection } from "../components/SummaryPanel";
+import { HighlightReelModal } from "../components/HighlightReelPanel";
+import { MeetingPipelineModal } from "../components/PipelineEditor";
+import { StudyModeView } from "../components/StudyMode";
+import { useSeriesList } from "./Series";
 import { useToast } from "../components/Toast";
 import { Transcript } from "../components/Transcript";
 import { useI18n, type TKey } from "../i18n";
@@ -281,7 +290,35 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
     }
   };
   const [tab, setTab] = useState<"transcript" | "summary">("transcript");
+  const [studyMode, setStudyMode] = useState(false);
+  const [showHighlights, setShowHighlights] = useState(false);
+  const [showPipeline, setShowPipeline] = useState(false);
+  const [extractingTerms, setExtractingTerms] = useState(false);
   const [resplit, setResplit] = useState(false);
+  const seriesQ = useSeriesList();
+  const seriesList = seriesQ.data?.series ?? [];
+  const assignSeries = async (sid: string | null) => {
+    try {
+      await api.updateMeeting(meeting.id, { seriesId: sid });
+      await qc.invalidateQueries({ queryKey: ["meeting", meeting.id] });
+      await qc.invalidateQueries({ queryKey: ["series"] });
+      toast.show(sid ? t("series.meetingAttached") : t("series.meetingDetached"));
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+  const extractSlideVocab = async () => {
+    setExtractingTerms(true);
+    try {
+      const res = await api.extractSlideTerms(meeting.id);
+      qc.setQueryData(["meeting", meeting.id], { meeting: res.meeting });
+      toast.show(res.terms.length ? t("flywheel.extractedSlideTerms", { n: res.terms.length }) : t("flywheel.noSlideTerms"));
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setExtractingTerms(false);
+    }
+  };
   const summarySelection = useSummarySelection(meeting.summaries);
   const summaryInfo = useSummaryInfo(meeting);
   const exportable = summarySelection.current?.status === "done" ? summarySelection.current : null;
@@ -443,10 +480,43 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
                   <Coins /> {t("meeting.pointsUsed", { points: amount(meeting.points.total) })}
                 </Link>
               )}
+              {meeting.seriesId && meeting.seriesName ? (
+                <Link to={`/series/${meeting.seriesId}`} className="pill ok" style={{ textDecoration: "none" }}>
+                  <FolderKanban style={{ width: 12, height: 12 }} /> {meeting.seriesName}
+                </Link>
+              ) : seriesList.length > 0 ? (
+                <select
+                  className="select meeting-series-select"
+                  value=""
+                  aria-label={t("series.assignLabel")}
+                  onChange={(e) => e.target.value && void assignSeries(e.target.value)}
+                >
+                  <option value="">+ {t("series.assignShort")}</option>
+                  {seriesList.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <MeetingStatus m={meeting} />
             </div>
           </div>
           <div className="meeting-actions">
+            {ready && (
+              <>
+                <button
+                  className={`btn btn-sm ${studyMode ? "btn-ink" : ""}`}
+                  aria-pressed={studyMode}
+                  onClick={() => setStudyMode((v) => !v)}
+                >
+                  <BookOpen /> {t("study.button")}
+                </button>
+                <button className="btn btn-sm" onClick={() => setShowHighlights(true)}>
+                  <Clapperboard /> {t("highlights.button")}
+                </button>
+              </>
+            )}
             {ready && !mediaGone && meeting.media.hasVideo && (
               <button className="btn btn-sm" aria-pressed={videoMode} onClick={() => setVideoMode((v) => !v)}>
                 <Video /> {t("meeting.showVideo")}
@@ -575,6 +645,40 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
                       <Undo2 /> {t("refine.undoMenu")}
                     </button>
                   )}
+                  {ready && (
+                    <button
+                      className="menu-item"
+                      onClick={() => {
+                        close();
+                        setShowPipeline(true);
+                      }}
+                    >
+                      <Workflow /> {t("pipeline.menu")}
+                    </button>
+                  )}
+                  {ready && (meeting.slides?.length ?? 0) > 0 && (
+                    <button
+                      className="menu-item"
+                      disabled={extractingTerms}
+                      onClick={() => {
+                        close();
+                        void extractSlideVocab();
+                      }}
+                    >
+                      <Sparkles /> {extractingTerms ? t("common.loading") : t("flywheel.extractSlidesMenu")}
+                    </button>
+                  )}
+                  {meeting.seriesId && (
+                    <button
+                      className="menu-item"
+                      onClick={() => {
+                        close();
+                        void assignSeries(null);
+                      }}
+                    >
+                      <FolderKanban /> {t("series.detachMeeting")}
+                    </button>
+                  )}
                   {ready && !mediaGone && (
                     <button
                       className="menu-item"
@@ -666,29 +770,72 @@ function MeetingBody({ meeting }: { meeting: MeetingDetail }) {
               </div>
             </div>
           )}
-          <div className="meeting-tabs tabs" role="tablist">
-            <button role="tab" aria-selected={tab === "transcript"} onClick={() => setTab("transcript")}>
-              {t("meeting.transcript")}
-            </button>
-            <button role="tab" aria-selected={tab === "summary"} onClick={() => setTab("summary")} data-guide="summary">
-              {t("meeting.summary")}
-              {meeting.summaries.length > 0 && <span className="count">{meeting.summaries.length}</span>}
-            </button>
-          </div>
-          <div className="meeting-grid" data-tab={tab}>
-            <section className="meeting-col transcript-col">
-              {videoMode && <VideoPane />}
-              <Transcript meeting={meeting} reviewing={reviewing} />
-            </section>
-            <aside className="meeting-col summary-col" ref={summaryColRef}>
-              <SummaryPanel meeting={meeting} selection={summarySelection} />
-            </aside>
-          </div>
+          {ready && !meeting.seriesId && meeting.seriesSuggestion && (
+            <div className="callout series-suggest-inline" role="note">
+              <FolderKanban />
+              <div style={{ flex: 1 }}>
+                <strong>{t("series.inlineSuggestTitle", { name: meeting.seriesSuggestion.seriesName })}</strong>
+                {meeting.seriesSuggestion.overlapSpeakers.length > 0 && (
+                  <p className="muted">
+                    {t("series.inlineSuggestSpeakers", { names: meeting.seriesSuggestion.overlapSpeakers.join("、") })}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-ink"
+                onClick={() => void assignSeries(meeting.seriesSuggestion!.seriesId)}
+              >
+                {t("series.attachNow")}
+              </button>
+            </div>
+          )}
+          {ready && (meeting.slideVocabulary?.length ?? 0) > 0 && (
+            <div className="callout slide-vocab-bar" role="note">
+              <Sparkles />
+              <div className="slide-vocab-body">
+                <strong>{t("flywheel.slideVocabBanner", { n: meeting.slideVocabulary!.length })}</strong>
+                <div className="slide-vocab-chips">
+                  {meeting.slideVocabulary!.slice(0, 14).map((term) => (
+                    <span key={term} className="pill">
+                      {term}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+          {studyMode ? (
+            <StudyModeView meeting={meeting} />
+          ) : (
+            <>
+              <div className="meeting-tabs tabs" role="tablist">
+                <button role="tab" aria-selected={tab === "transcript"} onClick={() => setTab("transcript")}>
+                  {t("meeting.transcript")}
+                </button>
+                <button role="tab" aria-selected={tab === "summary"} onClick={() => setTab("summary")} data-guide="summary">
+                  {t("meeting.summary")}
+                  {meeting.summaries.length > 0 && <span className="count">{meeting.summaries.length}</span>}
+                </button>
+              </div>
+              <div className="meeting-grid" data-tab={tab}>
+                <section className="meeting-col transcript-col">
+                  {videoMode && <VideoPane />}
+                  <Transcript meeting={meeting} reviewing={reviewing} />
+                </section>
+                <aside className="meeting-col summary-col" ref={summaryColRef}>
+                  <SummaryPanel meeting={meeting} selection={summarySelection} />
+                </aside>
+              </div>
+            </>
+          )}
           {!mediaGone && <PlayerBar meeting={meeting} videoMode={videoMode} />}
         </>
       )}
       {resplit && <ResplitDialog meeting={meeting} onClose={() => setResplit(false)} />}
       {retranscribing && <RetranscribeDialog meeting={meeting} onClose={() => setRetranscribing(false)} />}
+      {showHighlights && <HighlightReelModal meeting={meeting} onClose={() => setShowHighlights(false)} />}
+      {showPipeline && <MeetingPipelineModal meeting={meeting} onClose={() => setShowPipeline(false)} />}
       {!ready && meeting.summaries.length > 0 && <SummaryPanel meeting={meeting} selection={summarySelection} />}
     </div>
   );

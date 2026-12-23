@@ -94,6 +94,8 @@ export interface SlideRow {
   width: number;
   height: number;
   bytes: number;
+  ocr_terms?: string | null;
+  ocr_text?: string | null;
   created_at: number;
 }
 
@@ -131,6 +133,198 @@ export interface MeetingRow {
   original_size: number | null;
   /** When the recording was deleted under the retention period (the transcript stays). */
   media_deleted_at: number | null;
+  /** Optional series this meeting belongs to. */
+  series_id?: string | null;
+  /** On-screen active speaker name hints captured during online meeting recording (JSON). */
+  speaker_hints?: string | null;
+  /** Vocabulary automatically extracted from captured slides before ASR (JSON string[]). */
+  slide_vocabulary?: string | null;
+  /** Post-meeting automation pipeline config (JSON PipelineConfig). */
+  pipeline?: string | null;
+}
+
+export interface SeriesRow {
+  id: string;
+  owner_id: string;
+  name: string;
+  description: string;
+  default_preset_id: string | null;
+  glossary_id: string | null;
+  state_json: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export type CommitmentStatus = "open" | "done" | "slipped" | "dismissed";
+
+export interface SeriesCommitmentRow {
+  id: string;
+  series_id: string;
+  owner_id: string;
+  source_meeting_id: string | null;
+  source_summary_id: string | null;
+  item_hash: string;
+  assignee: string | null;
+  task: string;
+  due: string | null;
+  notes: string | null;
+  timestamp_sec: number | null;
+  status: CommitmentStatus;
+  resolved_meeting_id: string | null;
+  resolved_timestamp_sec: number | null;
+  resolved_evidence: string | null;
+  todoist_task_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export type DecisionStatus = "active" | "superseded" | "reverted";
+
+export interface SeriesDecisionRow {
+  id: string;
+  series_id: string;
+  meeting_id: string | null;
+  summary_id: string | null;
+  title: string;
+  detail: string;
+  timestamp_sec: number | null;
+  status: DecisionStatus;
+  superseded_by_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface SeriesBriefingRow {
+  id: string;
+  series_id: string;
+  content: string;
+  model: string | null;
+  created_at: number;
+}
+
+export interface SpeakerHint {
+  at: number;
+  name: string;
+  confidence?: number;
+}
+
+export interface HighlightClip {
+  idx: number;
+  startSec: number;
+  endSec: number;
+  speaker: string | null;
+  quote: string;
+  label: string;
+  reason: string;
+  slideId: string | null;
+}
+
+export interface HighlightReelRow {
+  id: string;
+  meeting_id: string;
+  created_by: string | null;
+  status: SummaryStatus;
+  target_sec: number;
+  title: string | null;
+  clips_json: string | null;
+  model: string | null;
+  usage: string | null;
+  error: string | null;
+  hold: number | null;
+  charged: number | null;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+}
+
+export interface StudySlideNote {
+  slideId: string | null;
+  slideIndex: number;
+  atSec: number;
+  endSec: number;
+  title: string;
+  bullets: string[];
+  formulas: string[];
+  examTips: string[];
+}
+
+export interface StudyFlashcard {
+  id: string;
+  front: string;
+  back: string;
+  slideId: string | null;
+  timestampSec: number | null;
+  tags: string[];
+}
+
+export interface StudyGuideData {
+  overview: string;
+  slides: StudySlideNote[];
+  flashcards: StudyFlashcard[];
+}
+
+export interface StudyGuideRow {
+  id: string;
+  meeting_id: string;
+  created_by: string | null;
+  status: SummaryStatus;
+  guide_json: string | null;
+  model: string | null;
+  usage: string | null;
+  error: string | null;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+}
+
+export type WebhookKind = "generic" | "slack" | "discord" | "line";
+
+export interface PipelineConfig {
+  autoTodoist?: {
+    enabled: boolean;
+    onlyMine?: boolean;
+    projectId?: string | null;
+    labels?: string[];
+    dueField?: "auto" | "date" | "deadline" | "both";
+  };
+  autoHighlights?: {
+    enabled: boolean;
+    targetSec?: number;
+  };
+  autoSeriesSync?: {
+    enabled: boolean;
+  };
+  notifyEmail?: {
+    enabled: boolean;
+    recipients: string[];
+  };
+  webhook?: {
+    enabled: boolean;
+    kind: WebhookKind;
+    url: string;
+    /** Encrypted secret/bearer token stored on server; raw token accepted on write, masked on read. */
+    secretEnc?: string | null;
+    /** For LINE Messaging API push: target userId/groupId. */
+    lineTargetId?: string | null;
+  };
+}
+
+export interface PipelineStepResult {
+  step: string;
+  status: "done" | "skipped" | "failed";
+  detail?: string;
+  ranAt: number;
+}
+
+export interface PipelineRunRow {
+  id: string;
+  meeting_id: string;
+  owner_id: string;
+  trigger: "auto" | "manual";
+  status: "running" | "done" | "partial" | "failed";
+  steps_json: string;
+  created_at: number;
+  finished_at: number | null;
 }
 
 export type VoiceStatus = "confirmed" | "auto" | "suggested" | "rejected" | "ignored";

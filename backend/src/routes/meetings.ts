@@ -43,7 +43,14 @@ import type { AppEnv, MeetingRow, SegmentRow, SpeakerRow, SummaryRow, Transcribe
 import { JSON_LIMIT_BYTES, TEXT_JSON_LIMIT_BYTES, body, readBytes } from "./validate";
 import { serveFile } from "../lib/serveFile";
 import { HTTPException } from "hono/http-exception";
-import { SLIDE_LIMITS, SlideError, addSlide, deleteSlide, getSlide, slidePath, slidePublic } from "../services/slides";
+import { SLIDE_LIMITS, SlideError, addSlide, deleteSlide, getSlide, listSlides, slidePath, slidePublic } from "../services/slides";
+import { alignSpeakerHints, extractSlideVocabulary, recordSegmentDiffCorrection, saveSpeakerHints } from "../services/flywheel";
+import { deleteHighlightReel, enqueueHighlightReel, highlightPublic, listHighlightReels, updateHighlightClips } from "../services/highlights";
+import { listPipelineRuns, pipelineInputSchema, preparePipelineForStore, runMeetingPipeline } from "../services/pipelines";
+import { assignMeetingToSeries, getOwnedSeries } from "../services/series";
+import { buildAnkiApkg, buildAnkiTsv, enqueueStudyGuide, latestStudyGuide, studyGuidePublic } from "../services/studyGuide";
+import { parseJson } from "../lib/util";
+import type { PipelineConfig } from "../types";
 
 export const meetingRoutes = new Hono<AppEnv>();
 meetingRoutes.use(requireUser);
@@ -159,6 +166,12 @@ meetingRoutes.post("/", async (c) => {
       }),
       options: optionsSchema.default(DEFAULT_OPTIONS),
       summary: summaryRequestSchema.nullable().default(null),
+      seriesId: z.string().max(64).nullable().optional(),
+      pipeline: pipelineInputSchema.optional(),
+      speakerHints: z
+        .array(z.object({ at: z.number().min(0).max(7 * 24 * 3600), name: z.string().trim().min(1).max(60), confidence: z.number().min(0).max(1).optional() }))
+        .max(1000)
+        .optional(),
       // The length the browser read from the file, if it could: a prepaid account's points are checked before uploading.
       durationSec: z.number().positive().max(7 * 24 * 3600).nullable().default(null),
     }),
@@ -181,6 +194,8 @@ meetingRoutes.post("/", async (c) => {
     httpError(415, `Unsupported file type ".${ext}". Upload an audio or video file.`, "unsupported_type");
   }
   if (input.summary) validateTemplate(user.id, input.summary.templateId);
+  if (input.seriesId && !getOwnedSeries(input.seriesId, user.id)) httpError(422, "Unknown series.", "invalid_input");
+  const storedPipeline = input.pipeline ? preparePipelineForStore(user.id, input.pipeline) : null;
   // Said with the recording, it is also the person's choice for next time; not said (an older
   // page, a script), the recording takes that choice and leaves it as it is.
   const opts: TranscribeOptions = { ...input.options, exportSpeakers: input.options.exportSpeakers ?? !!user.export_speakers };
@@ -197,8 +212,8 @@ meetingRoutes.post("/", async (c) => {
   const t = now();
   db.query(
     `INSERT INTO meetings (id, owner_id, title, occurred_at, status, media_name, media_mime, media_size, media_ext, has_video,
-       options, auto_summary, declared_sec, created_at, updated_at)
-     VALUES ($id, $u, $title, $occ, 'uploading', $name, $mime, $size, $ext, $video, $options, $auto, $declared, $t, $t)`,
+       options, auto_summary, declared_sec, series_id, pipeline, speaker_hints, created_at, updated_at)
+     VALUES ($id, $u, $title, $occ, 'uploading', $name, $mime, $size, $ext, $video, $options, $auto, $declared, $seriesId, $pipeline, $hints, $t, $t)`,
   ).run({
     declared: input.durationSec,
     id,
@@ -212,6 +227,9 @@ meetingRoutes.post("/", async (c) => {
     video: isVideo ? 1 : 0,
     options: JSON.stringify(opts),
     auto: input.summary ? JSON.stringify(input.summary) : null,
+    seriesId: input.seriesId ?? null,
+    pipeline: storedPipeline ? JSON.stringify(storedPipeline) : null,
+    hints: input.speakerHints?.length ? JSON.stringify(input.speakerHints) : null,
     t,
   });
   ensureMeetingDir(id);
@@ -309,7 +327,7 @@ meetingRoutes.post("/:id/upload/complete", async (c) => {
   const user = c.get("user");
   const id = owned(c, c.req.param("id")).id;
   // After any chunk still being written.
-  return oneAtATime(id, () => {
+  return oneAtATime(id, async () => {
     const m = getOwnedMeeting(id, user.id)!;
     if (m.status !== "uploading") httpError(409, "Upload already completed.", "not_uploading");
     const path = originalPath(m);
@@ -317,7 +335,13 @@ meetingRoutes.post("/:id/upload/complete", async (c) => {
     if (size !== m.media_size || m.media_received !== m.media_size) {
       return c.json({ error: "Upload incomplete.", code: "incomplete", received: size }, 409);
     }
-    enqueueTranscription(m, requireTranscriptionCredits(user, m.declared_sec, m.id));
+    // Flywheel: if slides were captured before upload completed, extract key technical terms
+    // and inject them into the ASR vocabulary before queuing transcription (best effort).
+    if (listSlides(m.id).length > 0) {
+      await extractSlideVocabulary(m).catch(() => undefined);
+    }
+    const fresh = getOwnedMeeting(m.id, user.id)!;
+    enqueueTranscription(fresh, requireTranscriptionCredits(user, fresh.declared_sec, fresh.id));
     return c.json({ meeting: meetingSummary(getOwnedMeeting(m.id, user.id)!) });
   });
 });
@@ -401,8 +425,23 @@ meetingRoutes.patch("/:id", async (c) => {
       exportSpeakers: z.boolean().optional(),
       // Per-meeting override for the owner's speaker name when filtering action items.
       mySpeakerName: z.string().trim().max(80).nullable().optional(),
+      seriesId: z.string().max(64).nullable().optional(),
+      pipeline: pipelineInputSchema.optional(),
     }),
   );
+  if (input.seriesId !== undefined) {
+    if (input.seriesId && !getOwnedSeries(input.seriesId, c.get("user").id)) httpError(422, "Unknown series.", "invalid_input");
+    assignMeetingToSeries(m, input.seriesId);
+  }
+  if (input.pipeline !== undefined) {
+    const prev = parseJson<PipelineConfig | null>(m.pipeline ?? null, null);
+    const next = preparePipelineForStore(c.get("user").id, input.pipeline, prev);
+    db.query("UPDATE meetings SET pipeline = $p, updated_at = $t WHERE id = $id").run({
+      id: m.id,
+      p: next ? JSON.stringify(next) : null,
+      t: now(),
+    });
+  }
   if (input.exportSpeakers !== undefined) {
     // Only this one setting, in place: the others are whatever they are by now (a re-transcription may have just changed them).
     db.query("UPDATE meetings SET options = json_set(options, '$.exportSpeakers', json($v)) WHERE id = $id").run({
@@ -638,6 +677,9 @@ meetingRoutes.patch("/:id/segments/:segId", async (c) => {
     setSpeaker: input.speaker !== undefined ? 1 : 0,
     speaker: input.speaker ?? null,
   });
+  if (input.text !== undefined && input.text !== seg.text) {
+    recordSegmentDiffCorrection(m.owner_id, m.id, seg.text, input.text, "manual");
+  }
   // A named speaker added by hand has no voice fingerprint until it has speech.
   if (target?.voice_status === "confirmed" && !target.voice && recognitionEnabled(m.owner_id)) enqueueVoiceprint(m, false);
   touchMeeting(m);
@@ -959,5 +1001,137 @@ meetingRoutes.post("/:id/summaries/:sid/todoist", async (c) => {
     if (e instanceof TodoistError) httpError(e.status, e.message, e.code);
     throw e;
   }
+});
+
+// --------------------------------------------------- flywheel: hints & slides
+
+meetingRoutes.post("/:id/speaker-hints", async (c) => {
+  const m = owned(c, c.req.param("id"));
+  const v = await body(
+    c,
+    z.object({
+      hints: z
+        .array(z.object({ at: z.number().min(0).max(7 * 24 * 3600), name: z.string().trim().min(1).max(60), confidence: z.number().min(0).max(1).optional() }))
+        .max(1000),
+      align: z.boolean().default(true),
+    }),
+    JSON_LIMIT_BYTES,
+  );
+  const saved = saveSpeakerHints(m, v.hints);
+  const refreshed = getOwnedMeeting(m.id, c.get("user").id)!;
+  const aligned = v.align && refreshed.status === "ready" ? alignSpeakerHints(refreshed) : { renamed: [] };
+  return c.json({ hints: saved, aligned, meeting: meetingDetail(getOwnedMeeting(m.id, c.get("user").id)!) });
+});
+
+meetingRoutes.post("/:id/slides/extract-terms", async (c) => {
+  const m = owned(c, c.req.param("id"));
+  const result = await extractSlideVocabulary(m);
+  return c.json({ ...result, meeting: meetingDetail(getOwnedMeeting(m.id, c.get("user").id)!) });
+});
+
+// --------------------------------------------------- verbatim highlight reels
+
+meetingRoutes.get("/:id/highlights", (c) => {
+  const m = owned(c, c.req.param("id"));
+  return c.json({ reels: listHighlightReels(m.id) });
+});
+
+meetingRoutes.post("/:id/highlights", async (c) => {
+  const user = c.get("user");
+  const m = owned(c, c.req.param("id"));
+  if (m.status !== "ready") httpError(409, "The transcript is not ready yet.", "not_ready");
+  const v = await body(c, z.object({ targetSec: z.number().int().min(30).max(300).default(120) }).default({ targetSec: 120 }));
+  const reel = enqueueHighlightReel(m, user.id, v.targetSec);
+  return c.json({ reel: highlightPublic(reel) }, 201);
+});
+
+meetingRoutes.patch("/:id/highlights/:rid", async (c) => {
+  const m = owned(c, c.req.param("id"));
+  const v = await body(
+    c,
+    z.object({
+      clips: z
+        .array(
+          z.object({
+            idx: z.number().int().min(0).default(0),
+            startSec: z.number().min(0),
+            endSec: z.number().positive(),
+            speaker: z.string().max(80).nullable().default(null),
+            quote: z.string().max(600).default(""),
+            label: z.string().max(80).default(""),
+            reason: z.string().max(240).default(""),
+            slideId: z.string().max(64).nullable().default(null),
+          }),
+        )
+        .max(20),
+    }),
+    JSON_LIMIT_BYTES,
+  );
+  const updated = updateHighlightClips(m, c.req.param("rid"), v.clips);
+  if (!updated) httpError(404, "Highlight reel not found.", "not_found");
+  return c.json({ reel: highlightPublic(updated) });
+});
+
+meetingRoutes.delete("/:id/highlights/:rid", (c) => {
+  const m = owned(c, c.req.param("id"));
+  if (!deleteHighlightReel(m, c.req.param("rid"))) httpError(404, "Highlight reel not found.", "not_found");
+  return c.json({ ok: true });
+});
+
+// --------------------------------------------------- study guide & Anki .apkg
+
+meetingRoutes.get("/:id/study-guide", (c) => {
+  const m = owned(c, c.req.param("id"));
+  return c.json({ studyGuide: latestStudyGuide(m.id) });
+});
+
+meetingRoutes.post("/:id/study-guide", (c) => {
+  const user = c.get("user");
+  const m = owned(c, c.req.param("id"));
+  if (m.status !== "ready") httpError(409, "The transcript is not ready yet.", "not_ready");
+  const guide = enqueueStudyGuide(m, user.id);
+  return c.json({ studyGuide: studyGuidePublic(guide) }, 201);
+});
+
+meetingRoutes.get("/:id/study-guide/anki.apkg", (c) => {
+  const m = owned(c, c.req.param("id"));
+  const guide = latestStudyGuide(m.id);
+  if (!guide || guide.status !== "done" || guide.flashcards.length === 0) {
+    httpError(404, "Generate a study guide with flashcards first.", "not_found");
+  }
+  const apkg = buildAnkiApkg(m, guide.flashcards);
+  const safeTitle = m.title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim() || "study-deck";
+  return new Response(Buffer.from(apkg), {
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`${safeTitle}.apkg`)}`,
+    },
+  });
+});
+
+meetingRoutes.get("/:id/study-guide/anki.tsv", (c) => {
+  const m = owned(c, c.req.param("id"));
+  const guide = latestStudyGuide(m.id);
+  if (!guide || guide.status !== "done" || guide.flashcards.length === 0) {
+    httpError(404, "Generate a study guide with flashcards first.", "not_found");
+  }
+  const tsv = buildAnkiTsv(guide.flashcards);
+  const safeTitle = m.title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim() || "study-deck";
+  return new Response(tsv, {
+    headers: {
+      "Content-Type": "text/tab-separated-values; charset=utf-8",
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`${safeTitle}-anki.tsv`)}`,
+    },
+  });
+});
+
+// --------------------------------------------------- post-meeting pipelines
+
+meetingRoutes.post("/:id/pipeline/run", async (c) => {
+  const m = owned(c, c.req.param("id"));
+  if (m.status !== "ready") httpError(409, "The transcript is not ready yet.", "not_ready");
+  const run = await runMeetingPipeline(m, { trigger: "manual" });
+  if (!run) httpError(400, "No enabled automation pipeline steps configured for this meeting.", "invalid_input");
+  return c.json({ run: listPipelineRuns(m.id)[0] ?? null, runs: listPipelineRuns(m.id) });
 });
 

@@ -12,6 +12,8 @@ import { summarySettings, summaryVision, type SummarySettings } from "./summaryS
 import { slideBase64, slideTokens, slidesForSummary } from "./slides";
 import { getTemplateFor } from "./templates";
 import { toTaiwanTraditional } from "./zhTW";
+import { seriesContextPrompt, syncMeetingToSeries } from "./series";
+import { runMeetingPipeline } from "./pipelines";
 
 const LANGUAGE_DIRECTIVES: Record<OutputLanguage, string> = {
   "zh-TW":
@@ -115,6 +117,8 @@ export function summaryPromptParts(
       }))
     : [];
 
+  const seriesMemory = seriesContextPrompt(meeting);
+
   return {
     system: `You are an expert meeting secretary. You turn raw meeting transcripts into clear, accurate written documents.
 
@@ -125,7 +129,7 @@ Operating constraints:
 - ${languageDirective(outputLanguage, meeting)}`,
     instructions: `<instructions>
 ${userPrompt.trim()}
-</instructions>`,
+</instructions>${seriesMemory ? `\n\n${seriesMemory}` : ""}`,
     metadata: `<meeting_metadata>${transcript || !slides.length ? "" : `
 Speech: none was recognised in this recording, so the transcript is empty. Write the document from the slides, and show the slides that carry its content.`}
 Title: ${meeting.title}
@@ -423,6 +427,25 @@ async function execute(summary: SummaryRow, ctrl: AbortController) {
     if (!canceled) console.error(`[summarizer] summary ${summary.id} failed:`, e instanceof Error ? e.message : e);
   }
   publish(meeting.owner_id, { type: "summary.updated", meetingId: meeting.id, summaryId: summary.id });
+  // Post-summary automation: when a meeting's summary succeeds, sync into its series ledger
+  // and run any configured post-meeting pipeline on the first finished summary.
+  const finishedRow = db.query<{ status: string }, { id: string }>("SELECT status FROM summaries WHERE id = $id").get({ id: summary.id });
+  if (finishedRow?.status === "done") {
+    const doneCount =
+      db.query<{ n: number }, { m: string }>("SELECT COUNT(*) AS n FROM summaries WHERE meeting_id = $m AND status = 'done'").get({ m: meeting.id })?.n ?? 0;
+    const freshMeeting = db.query<MeetingRow, { id: string }>("SELECT * FROM meetings WHERE id = $id").get({ id: meeting.id });
+    if (freshMeeting) {
+      if (freshMeeting.pipeline && doneCount === 1) {
+        void runMeetingPipeline(freshMeeting, { trigger: "auto", summaryId: summary.id }).catch((err) =>
+          console.error(`[pipeline] auto run failed for ${freshMeeting.id}:`, err),
+        );
+      } else if (freshMeeting.series_id && doneCount === 1) {
+        void syncMeetingToSeries(freshMeeting, { summaryId: summary.id, useLlm: false }).catch((err) =>
+          console.error(`[series] auto sync failed for ${freshMeeting.id}:`, err),
+        );
+      }
+    }
+  }
 }
 
 export function summarizerStats() {

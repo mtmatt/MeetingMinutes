@@ -1,10 +1,12 @@
 import { z } from "zod";
-import { db } from "../db";
-import { formatClock } from "../lib/util";
-import type { McpTokenRow, MeetingRow, SegmentRow, SpeakerRow, SummaryRow, UserRow } from "../types";
+import { db, now } from "../db";
+import { formatClock, newId } from "../lib/util";
+import type { GlossaryRow, McpTokenRow, MeetingRow, SegmentRow, SpeakerRow, SummaryRow, UserRow } from "../types";
+import { normalizeTerms } from "../routes/glossaries";
 import { effectiveMeetingNames, extractActionItems, ownerMatchesNames } from "./actionItems";
 import { mcpTodoistWriteLimiter } from "./mcpRateLimit";
 import { meetingOptions, summaryExcerpt } from "./meetings";
+import { getOwnedSeries, listSeries, seriesDetail } from "./series";
 import { importActionItemsToTodoist, listImportedItems, TodoistError } from "./todoist";
 
 export const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
@@ -51,6 +53,10 @@ const TOOL_COSTS: Record<string, number> = {
   get_transcript: 4,
   list_action_items: 4,
   export_action_items_to_todoist: 10,
+  list_glossaries: 2,
+  upsert_glossary: 6,
+  list_series: 2,
+  get_series_state: 4,
 };
 
 /** Weighted cost units per MCP operation for burst/hour rate limiting. */
@@ -212,6 +218,69 @@ const TOOL_DEFINITIONS: McpToolDef[] = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     writeScope: true,
+  },
+  {
+    name: "list_glossaries",
+    description:
+      "List the authenticated user's custom ASR term lists (glossaries) of names, products, acronyms and codebase symbols.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "upsert_glossary",
+    description:
+      "Create or update a named ASR glossary (term list) for the user (requires read_write scope). Great for coding agents syncing codebase symbols, APIs, and jargon before an engineering meeting.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["name", "terms"],
+      properties: {
+        name: { type: "string", minLength: 1, maxLength: 80, description: "Glossary name (matched case-insensitively to update existing)." },
+        terms: {
+          type: "array",
+          items: { type: "string", minLength: 1, maxLength: 60 },
+          minItems: 1,
+          maxItems: 200,
+          description: "List of terms, names, acronyms or code symbols.",
+        },
+        mode: {
+          type: "string",
+          enum: ["merge", "replace"],
+          description: "Whether to merge into existing terms (default 'merge') or replace them entirely.",
+        },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    writeScope: true,
+  },
+  {
+    name: "list_series",
+    description:
+      "List the authenticated user's recurring meeting series with open/slipped commitment and active decision counts.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "get_series_state",
+    description:
+      "Get the living ledger for a meeting series: recent meetings, open & slipped commitments, active & superseded decisions, and latest pre-meeting briefing.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["seriesId"],
+      properties: {
+        seriesId: { type: "string", minLength: 1, maxLength: 64, description: "The series ID." },
+      },
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ];
 
@@ -386,6 +455,16 @@ const exportTodoistSchema = z.object({
   labels: z.array(z.string().trim().min(1).max(64)).max(10).optional(),
   dueField: z.enum(["auto", "date", "deadline", "both"]).optional(),
   dryRun: z.boolean().default(false),
+});
+
+const upsertGlossarySchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  terms: z.array(z.string().trim().min(1).max(60)).min(1).max(200),
+  mode: z.enum(["merge", "replace"]).default("merge"),
+});
+
+const getSeriesStateSchema = z.object({
+  seriesId: z.string().trim().min(1).max(64),
 });
 
 function formatZodError(err: z.ZodError): string {
@@ -808,6 +887,96 @@ async function runTool(name: string, rawArgs: unknown, ctx: McpContext) {
         if (e instanceof TodoistError) return toolError(e.message);
         throw e;
       }
+    }
+
+    case "list_glossaries": {
+      const rows = db
+        .query<GlossaryRow, { u: string }>("SELECT * FROM glossaries WHERE owner_id = $u ORDER BY name COLLATE NOCASE, created_at")
+        .all({ u: user.id });
+      return toolJson({
+        glossaries: rows.map((g) => ({
+          id: g.id,
+          name: g.name,
+          terms: g.terms.split("\n").filter(Boolean),
+          updatedAt: g.updated_at,
+        })),
+      });
+    }
+
+    case "upsert_glossary": {
+      if (token.scope !== "read_write") {
+        return toolError("This token has read-only scope. Create a read_write MCP token in Settings to update glossaries.");
+      }
+      const parsed = upsertGlossarySchema.safeParse(argsObj);
+      if (!parsed.success) return toolError(formatZodError(parsed.error));
+      const { name, terms, mode } = parsed.data;
+      const existing = db
+        .query<GlossaryRow, { u: string; n: string }>("SELECT * FROM glossaries WHERE owner_id = $u AND name = $n COLLATE NOCASE")
+        .get({ u: user.id, n: name });
+      const rawJoined = mode === "merge" && existing ? `${existing.terms}\n${terms.join("\n")}` : terms.join("\n");
+      const normalized = normalizeTerms(rawJoined);
+      if (!normalized) return toolError("Add at least one valid term.");
+      if (normalized.split("\n").join(", ").length > 2000) {
+        return toolError("Glossary exceeds the 2,000-character limit.");
+      }
+      const t = now();
+      if (existing) {
+        db.query("UPDATE glossaries SET name = $name, terms = $terms, updated_at = $t WHERE id = $id").run({
+          id: existing.id,
+          name,
+          terms: normalized,
+          t,
+        });
+        return toolJson({
+          action: "updated",
+          glossary: { id: existing.id, name, terms: normalized.split("\n").filter(Boolean), updatedAt: t },
+        });
+      }
+      const count = db.query<{ n: number }, { u: string }>("SELECT COUNT(*) AS n FROM glossaries WHERE owner_id = $u").get({ u: user.id })?.n ?? 0;
+      if (count >= 100) return toolError("You can keep at most 100 glossaries.");
+      const id = newId(10);
+      db.query("INSERT INTO glossaries (id, owner_id, name, terms, created_at, updated_at) VALUES ($id, $u, $name, $terms, $t, $t)").run({
+        id,
+        u: user.id,
+        name,
+        terms: normalized,
+        t,
+      });
+      return toolJson({
+        action: "created",
+        glossary: { id, name, terms: normalized.split("\n").filter(Boolean), updatedAt: t },
+      });
+    }
+
+    case "list_series": {
+      return toolJson({ series: listSeries(user.id) });
+    }
+
+    case "get_series_state": {
+      const parsed = getSeriesStateSchema.safeParse(argsObj);
+      if (!parsed.success) return toolError(formatZodError(parsed.error));
+      const s = getOwnedSeries(parsed.data.seriesId, user.id);
+      if (!s) return toolError("Series not found.");
+      const detail = seriesDetail(s);
+      return toolJson({
+        id: detail.id,
+        name: detail.name,
+        description: detail.description,
+        meetingCount: detail.meetingCount,
+        openCommitments: detail.openCommitments,
+        slippedCommitments: detail.slippedCommitments,
+        activeDecisions: detail.activeDecisions,
+        recentMeetings: detail.meetings.slice(0, 10).map((m) => ({
+          id: m.id,
+          title: m.title,
+          occurredAt: m.occurredAt,
+          durationSec: m.durationSec,
+          summaryExcerpt: m.summaryExcerpt,
+        })),
+        commitments: detail.commitments.slice(0, 40),
+        decisions: detail.decisions.slice(0, 30),
+        latestBriefing: detail.latestBriefing,
+      });
     }
 
     default:

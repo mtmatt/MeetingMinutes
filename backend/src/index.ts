@@ -15,12 +15,16 @@ import { billingSettings } from "./services/billingSettings";
 import { expireGrants } from "./services/credits";
 import { kick, recoverSummaries } from "./services/summarizer";
 import { recoverRefinements } from "./services/refine";
+import { recoverHighlightReels } from "./services/highlights";
+import { recoverStudyGuides } from "./services/studyGuide";
 import { seedBuiltinTemplates } from "./services/templates";
 import { bindHelp, handoffHandler, redirectHandler } from "./redirect";
 
 seedBuiltinTemplates();
 recoverSummaries();
 recoverRefinements();
+recoverHighlightReels();
+recoverStudyGuides();
 
 const app = createApp();
 

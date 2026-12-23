@@ -19,6 +19,7 @@ import { NotFoundPage } from "./pages/NotFound";
 const pages = {
   meeting: () => import("./pages/Meeting"),
   upload: () => import("./pages/Upload"),
+  series: () => import("./pages/Series"),
   templates: () => import("./pages/Templates"),
   glossaries: () => import("./pages/Glossaries"),
   voices: () => import("./pages/Voices"),
@@ -112,6 +113,8 @@ export const router = createBrowserRouter([
         { path: "/", element: <LibraryPage /> },
         { path: "/new", lazy: async () => ({ Component: (await pages.upload()).UploadPage }) },
         { path: "/m/:id", lazy: async () => ({ Component: (await pages.meeting()).MeetingPage }) },
+        { path: "/series", lazy: async () => ({ Component: (await pages.series()).SeriesListPage }) },
+        { path: "/series/:id", lazy: async () => ({ Component: (await pages.series()).SeriesDetailPage }) },
         { path: "/templates", lazy: async () => ({ Component: (await pages.templates()).TemplatesPage }) },
         { path: "/glossaries", lazy: async () => ({ Component: (await pages.glossaries()).GlossariesPage }) },
         { path: "/voices", lazy: async () => ({ Component: (await pages.voices()).VoicesPage }) },

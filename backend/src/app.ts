@@ -26,6 +26,7 @@ import { voiceRoutes } from "./routes/voices";
 import { todoistRoutes } from "./routes/todoist";
 import { mcpTokenRoutes } from "./routes/mcpTokens";
 import { mcpRoutes } from "./routes/mcp";
+import { seriesRoutes } from "./routes/series";
 import type { AppEnv } from "./types";
 
 /** Google Identity Services, which asks the person for a Drive token in a pop-up. */
@@ -121,6 +122,7 @@ export function createApp() {
   api.route("/auth", authRoutes);
   api.route("/me", meRoutes);
   api.route("/meetings", meetingRoutes);
+  api.route("/series", seriesRoutes);
   api.route("/templates", templateRoutes);
   api.route("/glossaries", glossaryRoutes);
   api.route("/presets", presetRoutes);

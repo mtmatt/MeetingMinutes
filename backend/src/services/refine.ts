@@ -7,6 +7,7 @@ import { chargeRefinement, CreditsError, tokensHold } from "./credits";
 import { publish } from "./events";
 import { estimateTokens } from "./localSummary";
 import { DEFAULT_OPTIONS, enqueueAutoSummary, getMeeting, touchMeeting } from "./meetings";
+import { recordSegmentDiffCorrection } from "./flywheel";
 import { deleteSetting, readSetting, settingMeta, writeSetting } from "./settingsStore";
 import { anthropicClient, providerKey, providerKeyValues } from "./summaryApis";
 import { MODEL_NAME } from "./summarySettings";
@@ -174,6 +175,17 @@ export function undoRefinement(meetingId: string): number {
  * Returns how many sentences were decided.
  */
 export function reviewRefinement(meetingId: string, ids: readonly number[], action: "accept" | "revert"): number {
+  const m = getMeeting(meetingId);
+  const acceptedDiffs: { before: string; after: string }[] = [];
+  if (action === "accept" && m) {
+    const fetchSeg = db.query<{ text: string; original_text: string | null }, { id: number; m: string }>(
+      "SELECT text, original_text FROM segments WHERE id = $id AND meeting_id = $m AND original_text IS NOT NULL",
+    );
+    for (const id of new Set(ids)) {
+      const row = fetchSeg.get({ id, m: meetingId });
+      if (row?.original_text) acceptedDiffs.push({ before: row.original_text, after: row.text });
+    }
+  }
   const sql =
     action === "accept"
       ? "UPDATE segments SET original_text = NULL WHERE id = $id AND meeting_id = $m AND original_text IS NOT NULL"
@@ -182,8 +194,10 @@ export function reviewRefinement(meetingId: string, ids: readonly number[], acti
   let n = 0;
   db.transaction(() => {
     for (const id of new Set(ids)) n += q.run({ id, m: meetingId }).changes;
+    if (m) {
+      for (const d of acceptedDiffs) recordSegmentDiffCorrection(m.owner_id, meetingId, d.before, d.after, "refine");
+    }
   })();
-  const m = getMeeting(meetingId);
   if (n && m) touchMeeting(m);
   return n;
 }
